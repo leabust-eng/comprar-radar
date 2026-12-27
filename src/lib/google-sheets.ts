@@ -23,6 +23,10 @@ import type {
 
 export const LICITACIONES_CACHE_TAG = 'licitaciones';
 
+// Planilla COMPR.AR por defecto (lectura pública por enlace).
+// La variable de entorno GOOGLE_SHEETS_ID, si existe, siempre tiene prioridad.
+export const DEFAULT_SHEET_ID = '1zifI8jiBpoX6sV69UODXRPrev5Fg0ElsAJRG14YXOOU';
+
 // Overlay en memoria para desarrollo / modo solo-lectura cuando aún no se configuró Service Account de escritura
 const memoryGestionOverlay = new Map<
   string,
@@ -532,7 +536,7 @@ function parseItemRowsFromObjects(objs: Record<string, string>[]): RawSheetItemR
 
 async function loadDatasetUncached(): Promise<DashboardDataset> {
   const startedAt = performance.now();
-  const sheetId = (process.env.GOOGLE_SHEETS_ID || '').trim();
+  const sheetId = (process.env.GOOGLE_SHEETS_ID || DEFAULT_SHEET_ID).trim();
   const saEmail = (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
   const saKey = (process.env.GOOGLE_PRIVATE_KEY || '').trim();
 
@@ -722,7 +726,7 @@ export async function saveGestionInterna(payload: {
     notasEquipo: payload.notasEquipo,
   });
 
-  const sheetId = (process.env.GOOGLE_SHEETS_ID || '').trim();
+  const sheetId = (process.env.GOOGLE_SHEETS_ID || DEFAULT_SHEET_ID).trim();
   const saEmail = (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
   const saKey = (process.env.GOOGLE_PRIVATE_KEY || '').trim();
   const tabGestion = process.env.SHEET_TAB_GESTION || 'Gestion_Interna';
@@ -820,7 +824,7 @@ export async function saveCotizacionItem(payload: {
     marcaProveedorOferta: payload.marcaProveedorOferta,
   });
 
-  const sheetId = (process.env.GOOGLE_SHEETS_ID || '').trim();
+  const sheetId = (process.env.GOOGLE_SHEETS_ID || DEFAULT_SHEET_ID).trim();
   const saEmail = (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
   const saKey = (process.env.GOOGLE_PRIVATE_KEY || '').trim();
   const tabCotizaciones = process.env.SHEET_TAB_COTIZACIONES || 'Cotizacion_Items';
