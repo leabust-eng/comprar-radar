@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+/*
+  Piel de Torre de Control: azul noche + ámbar.
+  El panel usa un único tema (oscuro), no depende de si el sistema está en claro u oscuro.
+*/
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: var(--font-jakarta), "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains), "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Escala de grises de Torre de Control (fondo, tarjetas, bordes, textos) */
+  --color-slate-50: #0b1323;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #1e2e4a;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #a3b2c6;
+  --color-slate-600: #b8c4d4;
+  --color-slate-700: #2a3f63;
+  --color-slate-800: #1e2e4a;
+  --color-slate-900: #0f1a2e;
+  --color-slate-950: #070c16;
+
+  /* Acento principal ámbar (#f59e0b) y celeste (#38bdf8) para lo informativo */
+  --color-blue-50: rgba(56, 189, 248, 0.1);
+  --color-blue-100: rgba(56, 189, 248, 0.16);
+  --color-blue-200: rgba(56, 189, 248, 0.32);
+  --color-blue-300: #7dd3fc;
+  --color-blue-400: #38bdf8;
+  --color-blue-500: #38bdf8;
+  --color-blue-600: #f59e0b;
+  --color-blue-700: #d97706;
+  --color-blue-800: rgba(245, 158, 11, 0.35);
+  --color-blue-900: rgba(245, 158, 11, 0.22);
+  --color-blue-950: rgba(245, 158, 11, 0.12);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  background-image: radial-gradient(circle at top right, rgba(56, 189, 248, 0.06), transparent 36%);
+  color: #f1f5f9;
+}
+
+/* Sobre el ámbar el texto va oscuro (contraste), igual que en Torre de Control */
+.bg-blue-600.text-white {
+  color: #0b1120;
+}
+
+/* Botones y chips claros: ámbar con texto oscuro, como el CTA de Torre de Control */
+.dark\:bg-slate-100.dark\:text-slate-900 {
+  background-color: #f59e0b;
+  color: #0b1120;
+}
+
+.dark\:hover\:bg-slate-200:hover {
+  background-color: #d97706;
+}
