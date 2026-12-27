@@ -9,6 +9,7 @@ import {
 } from '@/data/seed-comprar';
 import {
   classifyObjetoGasto,
+  classifyRubroEmpresa,
   evaluateOpeningUrgency,
   inferRubroAndRelevance,
   parseSibysDescription,
@@ -300,7 +301,21 @@ function mapRawToProcesses(
     });
 
     const sampleGastos = mappedItems.map((i) => i.objetoGasto).filter(Boolean);
-    const aiInfo = inferRubroAndRelevance(proc.objeto, proc.rubro, sampleGastos);
+    const heuristicaIA = inferRubroAndRelevance(
+      proc.objeto,
+      proc.rubroComprar || proc.rubro,
+      sampleGastos
+    );
+    // Si la planilla trae una categoría de rubro de la empresa, manda sobre la heurística.
+    const rubroEmpresa = classifyRubroEmpresa(proc.rubro);
+    const aiInfo = rubroEmpresa
+      ? {
+          rubroRealIA: rubroEmpresa.rubroRealIA,
+          tipoCompraIA: heuristicaIA.tipoCompraIA,
+          esRuidoCatalogacion: rubroEmpresa.esRuidoCatalogacion,
+          scoreRelevanciaIA: rubroEmpresa.scoreRelevanciaIA,
+        }
+      : heuristicaIA;
     const opening = evaluateOpeningUrgency(proc.fechaApertura, proc.horaApertura, nowMs);
 
     const defaultInternalStatus: InternalPipelineStatus =
@@ -325,7 +340,7 @@ function mapRawToProcesses(
     }
     if (aiInfo.esRuidoCatalogacion && !alertas.some((a) => a.toLowerCase().includes('rubro sucio'))) {
       alertas.push(
-        `Rubro sucio en COMPR.AR: publicado bajo "${proc.rubro}", pero la IA clasificó el objeto como "${aiInfo.rubroRealIA}".`
+        `Rubro sucio en COMPR.AR: publicado bajo "${proc.rubroComprar || proc.rubro}", pero la planilla lo clasificó como "${aiInfo.rubroRealIA}".`
       );
     }
     if (opening.categoria === 'ANOMALIA' && !alertas.some((a) => a.toLowerCase().includes('anomal'))) {
@@ -430,7 +445,7 @@ function mapRawToProcesses(
             'Cumplimiento de normas IRAM / Sello de Seguridad aplicable al rubro',
           ],
 
-      rubroComprar: proc.rubro,
+      rubroComprar: proc.rubroComprar || proc.rubro,
       rubroRealIA: aiInfo.rubroRealIA,
       tipoCompraIA: aiInfo.tipoCompraIA,
       esRuidoCatalogacion: aiInfo.esRuidoCatalogacion,
@@ -471,6 +486,7 @@ function parseProcessRowsFromObjects(objs: Record<string, string>[]): RawSheetPr
         organismo: pickField(r, ['organismo', 'organismocontratante']),
         unidadEjecutora: pickField(r, ['unidadejecutora', 'uoc', 'unidadoperativa']),
         rubro: pickField(r, ['rubro'], 'SIN RUBRO'),
+        rubroComprar: pickField(r, ['rubrocompar', 'rubrocomprar']),
         tipoProceso: pickField(r, ['tipodeproceso', 'tipoproceso', 'procedimiento'], 'Proceso COMPR.AR'),
         fechaApertura: pickField(r, ['fechadeapertura', 'fechaapertura']),
         horaApertura: pickField(r, ['horadeapertura', 'horaapertura'], '10:00'),
@@ -885,3 +901,4 @@ export async function saveCotizacionItem(payload: {
 
   return { persistedToSheet: true };
 }
+
