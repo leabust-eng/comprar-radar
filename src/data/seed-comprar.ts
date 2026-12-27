@@ -4,6 +4,7 @@ export interface RawSheetProcessRow {
   organismo: string;
   unidadEjecutora: string;
   rubro: string;
+  rubroComprar?: string;
   tipoProceso: string;
   fechaApertura: string;
   horaApertura: string;
@@ -675,3 +676,4 @@ export const SEED_ITEMS: RawSheetItemRow[] = [
   { nroProceso: '347-0015-LPR17', objetoCorto: 'EQUIPO DE SEÑALAMIENTO PASOS INTERNACIONALES', nroItem: 1, descripcion: 'CANALIZADORES DE TRANSITO; TIPO: BARRERA NEW JERSEY, ALTURA: 1,20 M, BASE: 0,70 X 0,40 M', unidadMedida: 'UNIDAD', cantidad: 540, rubroItem: 'FERRETERÍA', codigoSibys: '2.5.8-8291.6', objetoGasto: '2.5.8', observacionPliegoPdf: 'Proceso con fecha anómala 19/06/3015', costoUnitarioPropio: 95000, margenPct: 22 },
   { nroProceso: '347-0015-LPR17', objetoCorto: 'EQUIPO DE SEÑALAMIENTO PASOS INTERNACIONALES', nroItem: 2, descripcion: 'CONO SEÑALIZADOR; MATERIAL: PLASTICO, ALTURA: 30 Cm, COLOR: NARANJA', unidadMedida: 'UNIDAD', cantidad: 270, rubroItem: 'FERRETERÍA', codigoSibys: '2.5.8-4336.5', objetoGasto: '2.5.8', observacionPliegoPdf: 'Proceso con fecha anómala 19/06/3015', costoUnitarioPropio: 8200, margenPct: 25 },
 ];
+
