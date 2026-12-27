@@ -174,6 +174,14 @@ export function PliegoDetailPanel({
             <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
               {tender.modalidad}
             </span>
+            {tender.esNOA ? (
+              <span
+                title="Proceso del NOA (Tucumán, Salta, Santiago del Estero, Catamarca, Jujuy o La Rioja)"
+                className="px-2 py-0.5 rounded-md text-xs font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-200 dark:border-amber-900"
+              >
+                NOA
+              </span>
+            ) : null}
           </div>
 
           <a
@@ -197,6 +205,12 @@ export function PliegoDetailPanel({
               {tender.organismo}
             </span>
             <span>UOC: {tender.unidadEjecutora}</span>
+            <span className="inline-flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5 text-slate-400" />
+              <span className="font-medium text-slate-700 dark:text-slate-300">
+                {tender.provincia}
+              </span>
+            </span>
           </div>
         </div>
 
@@ -761,3 +775,4 @@ function ItemQuoteCard({
     </div>
   );
 }
+

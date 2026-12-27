@@ -14,6 +14,7 @@ import {
   inferRubroAndRelevance,
   parseSibysDescription,
 } from '@/lib/sibys-parser';
+import { esProvinciaNoa, normalizarProvincia, parseFlagSiNo } from '@/lib/provincia';
 import type {
   DashboardDataset,
   InternalPipelineStatus,
@@ -390,6 +391,9 @@ function mapRawToProcesses(
       unidadEjecutora: proc.unidadEjecutora,
       provinciaLocalidadEntrega:
         proc.provinciaLocalidad || 'Ver domicilio de UOC en Cláusulas Particulares',
+      provincia: normalizarProvincia(proc.provinciaLocalidad),
+      // La columna "NOA" de la planilla manda; si viene vacía se deduce de la provincia de entrega.
+      esNOA: Boolean(proc.esNOA) || esProvinciaNoa(proc.provinciaLocalidad),
       domicilioEntrega: proc.domicilioEntrega || proc.unidadEjecutora,
 
       fechaPublicacion: proc.fechaPublicacion || 'Publicado en portal COMPR.AR',
@@ -498,6 +502,7 @@ function parseProcessRowsFromObjects(objs: Record<string, string>[]): RawSheetPr
         etapa: pickField(r, ['etapa']),
         encuadreLegal: pickField(r, ['encuadrelegal', 'encuadre']),
         provinciaLocalidad: pickField(r, ['provincialocalidad', 'localidad', 'lugardeentrega', 'lugarentrega']),
+        esNOA: parseFlagSiNo(pickField(r, ['noa', 'esnoa', 'regionnoa'])),
         domicilioEntrega: pickField(r, ['domicilioentrega', 'direccionentrega']),
         fechaPublicacion: pickField(r, ['fechapublicacion', 'fechadepublicacion']),
         finConsultas: pickField(r, ['finconsultas', 'fechafinconsultas']),
@@ -901,4 +906,5 @@ export async function saveCotizacionItem(payload: {
 
   return { persistedToSheet: true };
 }
+
 
