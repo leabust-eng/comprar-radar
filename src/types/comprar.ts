@@ -70,6 +70,8 @@ export interface TenderProcess {
   unidadEjecutora: string;
   nroSolicitudContratacion?: string;
   provinciaLocalidadEntrega: string;
+  provincia: string; // Provincia normalizada para el filtro (o "Sin determinar")
+  esNOA: boolean; // La planilla lo marca o la provincia de entrega es del NOA
   domicilioEntrega: string;
   contactoUoc?: string;
 
@@ -133,3 +135,4 @@ export interface DashboardDataset {
   tenders: TenderProcess[];
   warnings: string[];
 }
+
