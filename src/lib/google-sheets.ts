@@ -481,7 +481,7 @@ function parseProcessRowsFromObjects(objs: Record<string, string>[]): RawSheetPr
         domicilioEntrega: pickField(r, ['domicilioentrega', 'direccionentrega']),
         fechaPublicacion: pickField(r, ['fechapublicacion', 'fechadepublicacion']),
         finConsultas: pickField(r, ['finconsultas', 'fechafinconsultas']),
-        visitaObraMuestras: pickField(r, ['visitaobra', 'visitadeobra', 'muestras']),
+        visitaObraMuestras: pickField(r, ['visitaobramuestras', 'visitaobra', 'visitadeobra', 'muestras']),
         moneda: pickField(r, ['moneda', 'monedacotizacion']),
         reglaCotizacion: pickField(r, ['tipocotizacion', 'reglacotizacion']),
         admiteAlternativas: pickField(r, ['admitealternativas', 'alternativas']),
@@ -606,9 +606,9 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
         const id = pickField(c, ['idunicoitem', 'iditem']);
         if (!id) continue;
         quoteMap.set(id, {
-          costoUnitarioPropio: parseLocalizedNumber(pickField(c, ['costounitario'], '0')),
+          costoUnitarioPropio: parseLocalizedNumber(pickField(c, ['costounitariopropio', 'costounitario'], '0')),
           margenPct: parseLocalizedNumber(pickField(c, ['margenpct', 'margen'], '22')),
-          marcaProveedorOferta: pickField(c, ['proveedormarcaoferta', 'marca']),
+          marcaProveedorOferta: pickField(c, ['marcaproveedoroferta', 'proveedormarcaoferta', 'marca']),
         });
       }
 
