@@ -13,7 +13,7 @@
 
   /* Escala de grises de Torre de Control (fondo, tarjetas, bordes, textos) */
   --color-slate-50: #0b1323;
-  --color-slate-100: #14223a;
+  --color-slate-100: #f1f5f9;
   --color-slate-200: #1e2e4a;
   --color-slate-300: #cbd5e1;
   --color-slate-400: #94a3b8;
@@ -51,4 +51,14 @@ body {
 /* Sobre el ámbar el texto va oscuro (contraste), igual que en Torre de Control */
 .bg-blue-600.text-white {
   color: #0b1120;
+}
+
+/* Botones y chips claros: ámbar con texto oscuro, como el CTA de Torre de Control */
+.dark\:bg-slate-100.dark\:text-slate-900 {
+  background-color: #f59e0b;
+  color: #0b1120;
+}
+
+.dark\:hover\:bg-slate-200:hover {
+  background-color: #d97706;
 }
