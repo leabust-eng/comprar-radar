@@ -276,3 +276,86 @@ export function evaluateOpeningUrgency(
     etiqueta: `Abre en ${diffDays} días`,
   };
 }
+
+/**
+ * Categorías de rubro de la empresa (columna "Rubro" de la planilla).
+ * Cuando la planilla trae una de estas categorías, manda sobre la heurística:
+ * los cinco rubros son relevantes y cualquier otra cosa es ruido.
+ */
+export type RubroEmpresa =
+  | 'Servicios y materiales para construcción'
+  | 'Materiales eléctricos'
+  | 'Ferretería'
+  | 'Pintura'
+  | 'Plomería / sanitarios'
+  | 'No aplica';
+
+interface RubroEmpresaInfo {
+  rubroRealIA: string;
+  esRuidoCatalogacion: boolean;
+  scoreRelevanciaIA: number;
+}
+
+const RUBROS_EMPRESA: Record<RubroEmpresa, RubroEmpresaInfo> = {
+  'Servicios y materiales para construcción': {
+    rubroRealIA: 'Servicios y materiales para construcción',
+    esRuidoCatalogacion: false,
+    scoreRelevanciaIA: 100,
+  },
+  'Materiales eléctricos': {
+    rubroRealIA: 'Materiales eléctricos',
+    esRuidoCatalogacion: false,
+    scoreRelevanciaIA: 100,
+  },
+  Ferretería: {
+    rubroRealIA: 'Ferretería',
+    esRuidoCatalogacion: false,
+    scoreRelevanciaIA: 100,
+  },
+  Pintura: {
+    rubroRealIA: 'Pintura',
+    esRuidoCatalogacion: false,
+    scoreRelevanciaIA: 100,
+  },
+  'Plomería / sanitarios': {
+    rubroRealIA: 'Plomería / sanitarios',
+    esRuidoCatalogacion: false,
+    scoreRelevanciaIA: 100,
+  },
+  'No aplica': {
+    rubroRealIA: 'No aplica (fuera de rubro)',
+    esRuidoCatalogacion: true,
+    scoreRelevanciaIA: 10,
+  },
+};
+
+export function normalizarRubro(valor: string): string {
+  return (valor || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+const RUBRO_EMPRESA_POR_CLAVE: Record<string, RubroEmpresa> = {};
+for (const clave of Object.keys(RUBROS_EMPRESA) as RubroEmpresa[]) {
+  RUBRO_EMPRESA_POR_CLAVE[normalizarRubro(clave)] = clave;
+}
+
+/**
+ * Clasifica el valor de la columna "Rubro" de la planilla.
+ * - Vacío o "SIN RUBRO": devuelve null para que el llamador use la heurística.
+ * - Una de las cinco categorías de la empresa: relevante, sin ruido.
+ * - "No aplica" o cualquier otro texto: ruido.
+ */
+export function classifyRubroEmpresa(valor: string): RubroEmpresaInfo | null {
+  const clave = normalizarRubro(valor);
+  if (!clave || clave === 'sinrubro') return null;
+  const rubro = RUBRO_EMPRESA_POR_CLAVE[clave];
+  if (rubro) return RUBROS_EMPRESA[rubro];
+  return {
+    rubroRealIA: (valor || '').trim(),
+    esRuidoCatalogacion: true,
+    scoreRelevanciaIA: 10,
+  };
+}
