@@ -7,6 +7,12 @@ export type InternalPipelineStatus =
   | 'Presentada'
   | 'Descartada';
 
+/**
+ * Estado interno tal como está guardado en Gestion_Interna.
+ * '' = el proceso todavía no tiene estado guardado: no se asume ninguno.
+ */
+export type EstadoInterno = InternalPipelineStatus | '';
+
 export type TipoCompraIA = 'Materiales' | 'Servicios' | 'Obra / Mixto';
 
 export interface ParsedSibysAttribute {
@@ -116,7 +122,7 @@ export interface TenderProcess {
   cantidadCirculares: number;
 
   // 7. Gestión Interna Humana (pestaña Gestion_Interna)
-  estadoInterno: InternalPipelineStatus;
+  estadoInterno: EstadoInterno;
   responsable: string;
   notasEquipo: string;
 
@@ -149,6 +155,3 @@ export interface DashboardDataset {
   /** true cuando no se pudo leer la planilla: el panel no muestra datos de ejemplo. */
   readError?: boolean;
 }
-
-
-
