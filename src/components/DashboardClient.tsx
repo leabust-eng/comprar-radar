@@ -845,7 +845,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
                     onClick={handleExportLicitaciones}
                     disabled={exportandoExcel}
                     title="Descargar en Excel las licitaciones marcadas, con todas las columnas de la planilla"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-600 cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#217346] dark:border-[#217346] bg-[#217346] dark:bg-[#217346] hover:bg-[#185c37] dark:hover:bg-[#185c37] text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
                     <span>
