@@ -6,13 +6,13 @@ import {
   saveCotizacionItem,
   saveGestionInterna,
 } from '@/lib/google-sheets';
-import type { InternalPipelineStatus } from '@/types/comprar';
+import type { EstadoInterno } from '@/types/comprar';
 
 type PatchPayload =
   | {
       kind: 'proceso';
       nroProceso: string;
-      estadoInterno: InternalPipelineStatus;
+      estadoInterno: EstadoInterno;
       responsable: string;
       notasEquipo: string;
     }
@@ -36,7 +36,7 @@ export async function PATCH(request: Request) {
       const result = await saveGestionInterna({
         nroProceso: body.nroProceso,
         estadoInterno: body.estadoInterno,
-        responsable: body.responsable || 'Sin asignar',
+        responsable: body.responsable || '',
         notasEquipo: body.notasEquipo || '',
       });
       revalidateTag(LICITACIONES_CACHE_TAG);
