@@ -1,12 +1,7 @@
 import crypto from 'node:crypto';
 import { unstable_cache } from 'next/cache';
 import { metric } from '@vercel/functions';
-import {
-  SEED_ITEMS,
-  SEED_LICITACIONES,
-  type RawSheetItemRow,
-  type RawSheetProcessRow,
-} from '@/data/seed-comprar';
+import type { RawSheetItemRow, RawSheetProcessRow } from '@/data/seed-comprar';
 import {
   classifyObjetoGasto,
   classifyRubroEmpresa,
@@ -555,6 +550,27 @@ function parseItemRowsFromObjects(objs: Record<string, string>[]): RawSheetItemR
     .filter((x): x is RawSheetItemRow => x !== null);
 }
 
+/**
+ * Estado de "no se pudo leer la planilla": sin datos de ejemplo.
+ * El panel muestra un aviso neutro con botón para reintentar.
+ */
+function datasetNoDisponible(opts: {
+  sheetIdConfigured: boolean;
+  writeEnabled: boolean;
+}): DashboardDataset {
+  return {
+    sourceMode: 'unavailable',
+    sheetIdConfigured: opts.sheetIdConfigured,
+    writeEnabled: opts.writeEnabled,
+    syncedAtIso: new Date().toISOString(),
+    totalProcesos: 0,
+    totalRenglonesSheet: 0,
+    tenders: [],
+    warnings: [],
+    readError: true,
+  };
+}
+
 async function loadDatasetUncached(): Promise<DashboardDataset> {
   const startedAt = performance.now();
   const sheetId = (process.env.GOOGLE_SHEETS_ID || DEFAULT_SHEET_ID).trim();
@@ -570,26 +586,9 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
   const warnings: string[] = [];
 
   if (!sheetId) {
-    const tenders = mapRawToProcesses(
-      SEED_LICITACIONES,
-      SEED_ITEMS,
-      new Map(),
-      new Map(),
-      new Map()
-    );
-    metric('sheets.sync', 1, { mode: 'seed_demo', outcome: 'success' });
-    return {
-      sourceMode: 'seed-demo',
-      sheetIdConfigured: false,
-      writeEnabled: true, // Escribe en memoria local en modo demo
-      syncedAtIso: new Date().toISOString(),
-      totalProcesos: tenders.length,
-      totalRenglonesSheet: 2772,
-      tenders,
-      warnings: [
-        'Modo Demo Activo (35 procesos reales precargados). Configurá GOOGLE_SHEETS_ID en Vercel para sincronizar tu planilla en vivo.',
-      ],
-    };
+    metric('sheets.sync', 1, { mode: 'sin_planilla', outcome: 'error' });
+    console.error('[comprar-radar] No hay planilla configurada para leer.');
+    return datasetNoDisponible({ sheetIdConfigured: false, writeEnabled: false });
   }
 
   try {
@@ -669,6 +668,7 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
         totalRenglonesSheet: rawItems.length,
         tenders,
         warnings,
+        readError: false,
       };
     }
 
@@ -696,27 +696,14 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
       warnings: [
         'Conectado a Google Sheets en modo Lectura Pública. Para guardar estados y cotizaciones de vuelta en el Sheet, agregá GOOGLE_SERVICE_ACCOUNT_EMAIL y GOOGLE_PRIVATE_KEY.',
       ],
+      readError: false,
     };
   } catch (err) {
     metric('sheets.sync', 1, { mode: 'fallback_error', outcome: 'error' });
     const message = err instanceof Error ? err.message : 'Error desconocido conectando Google Sheets';
-    const tenders = mapRawToProcesses(
-      SEED_LICITACIONES,
-      SEED_ITEMS,
-      new Map(),
-      new Map(),
-      new Map()
-    );
-    return {
-      sourceMode: 'seed-demo',
-      sheetIdConfigured: true,
-      writeEnabled: false,
-      syncedAtIso: new Date().toISOString(),
-      totalProcesos: tenders.length,
-      totalRenglonesSheet: 2772,
-      tenders,
-      warnings: [`No se pudo leer Google Sheets (${message}). Mostrando datos semilla de respaldo.`],
-    };
+    // El detalle queda solo en el log del servidor: la pantalla muestra un aviso neutro.
+    console.error('[comprar-radar] No se pudo leer la planilla:', message);
+    return datasetNoDisponible({ sheetIdConfigured: true, writeEnabled: false });
   }
 }
 
@@ -906,5 +893,6 @@ export async function saveCotizacionItem(payload: {
 
   return { persistedToSheet: true };
 }
+
 
 
