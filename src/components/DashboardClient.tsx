@@ -7,6 +7,7 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock,
+  FileSpreadsheet,
   Filter,
   Layers,
   MapPin,
@@ -16,6 +17,11 @@ import {
 } from 'lucide-react';
 import { refreshDatasetAction } from '@/app/actions';
 import { PliegoDetailPanel } from '@/components/PliegoDetailPanel';
+import {
+  buildLicitacionesExport,
+  downloadXlsx,
+  licitacionesFileName,
+} from '@/lib/excel-export';
 import type {
   DashboardDataset,
   InternalPipelineStatus,
@@ -60,6 +66,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
   const [globalIncisoFilter, setGlobalIncisoFilter] = useState('ALL');
 
   const [isPendingSync, startSyncTransition] = useTransition();
+  const [exportandoExcel, setExportandoExcel] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   function showToast(msg: string) {
@@ -147,6 +154,37 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
     const json = (await res.json()) as { ok: boolean; persistedToSheet?: boolean };
     if (json.ok && json.persistedToSheet) {
       showToast(`Cotización guardada en Google Sheet (${idUnicoItem})`);
+    }
+  }
+
+  async function handleExportLicitaciones() {
+    if (exportandoExcel) return;
+    if (filteredTenders.length === 0) {
+      showToast('No hay licitaciones para exportar con estos filtros');
+      return;
+    }
+    setExportandoExcel(true);
+    try {
+      const res = await fetch('/api/exportar?tab=licitaciones');
+      const json = (await res.json()) as {
+        ok: boolean;
+        headers?: string[];
+        rows?: string[][];
+      };
+      if (!json.ok || !json.headers || !json.rows) {
+        showToast('No pudimos leer la planilla. Probá de nuevo en un minuto.');
+        return;
+      }
+      const sheet = buildLicitacionesExport(
+        { headers: json.headers, rows: json.rows },
+        filteredTenders
+      );
+      downloadXlsx(licitacionesFileName(), sheet);
+      showToast(`Excel generado con ${filteredTenders.length} licitaciones`);
+    } catch {
+      showToast('No pudimos generar el Excel. Probá de nuevo en un minuto.');
+    } finally {
+      setExportandoExcel(false);
     }
   }
 
@@ -667,22 +705,34 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
             {/* LISTA IZQUIERDA (35 PROCESOS) */}
             <div className="xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
-              <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs bg-slate-50/70 dark:bg-slate-950/50">
+              <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50/70 dark:bg-slate-950/50">
                 <span className="font-bold flex items-center gap-1.5">
                   <Filter className="w-3.5 h-3.5 text-blue-600" />
                   <span>{filteredTenders.length} procesos encontrados</span>
                 </span>
-                <label className="flex items-center gap-1.5 text-slate-500">
-                  <span className="hidden sm:inline">Orden:</span>
-                  <select
-                    value={orden}
-                    onChange={(e) => setOrden(e.target.value as 'apertura' | 'recientes')}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium cursor-pointer"
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-slate-500">
+                    <span className="hidden sm:inline">Orden:</span>
+                    <select
+                      value={orden}
+                      onChange={(e) => setOrden(e.target.value as 'apertura' | 'recientes')}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium cursor-pointer"
+                    >
+                      <option value="apertura">Apertura (lo que cierra antes)</option>
+                      <option value="recientes">Más recientes primero</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleExportLicitaciones}
+                    disabled={exportandoExcel}
+                    title="Descargar en Excel las licitaciones que estás viendo, con todas las columnas de la planilla"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
                   >
-                    <option value="apertura">Apertura (lo que cierra antes)</option>
-                    <option value="recientes">Más recientes primero</option>
-                  </select>
-                </label>
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>{exportandoExcel ? 'Generando...' : 'Descargar Excel'}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[820px] overflow-y-auto">

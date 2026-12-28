@@ -22,6 +22,7 @@ import type {
   TenderItem,
   TenderProcess,
 } from '@/types/comprar';
+import { buildItemsExport, downloadXlsx, itemsFileName } from '@/lib/excel-export';
 
 interface PliegoDetailPanelProps {
   tender: TenderProcess;
@@ -63,6 +64,8 @@ export function PliegoDetailPanel({
   const [notasDraft, setNotasDraft] = useState(tender.notasEquipo);
   const [savingMeta, setSavingMeta] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [exportandoExcel, setExportandoExcel] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // Sincronizar borradores locales cuando cambia el proceso seleccionado
   const [prevId, setPrevId] = useState(tender.nroProceso);
@@ -99,47 +102,30 @@ export function PliegoDetailPanel({
     }
   }
 
-  function handleExportQuoteCsv() {
-    const headers = [
-      'Nro Proceso',
-      'Renglon',
-      'Codigo SIBYS',
-      'Objeto Gasto',
-      'Familia',
-      'Cantidad',
-      'Unidad',
-      'Costo Unitario',
-      'Margen %',
-      'Precio Unitario Oferta',
-      'Subtotal Oferta',
-      'Observacion Pliego PDF',
-    ];
-    const lines = tender.items.map((it) => {
-      const unitPrice = Math.round(it.costoUnitarioPropio * (1 + it.margenPct / 100));
-      const sub = Math.round(unitPrice * it.cantidad);
-      return [
-        it.nroProceso,
-        it.nroItem,
-        it.codigoSibys,
-        it.objetoGasto,
-        `"${it.familiaProducto.replace(/"/g, '""')}"`,
-        it.cantidad,
-        it.unidadMedida,
-        it.costoUnitarioPropio,
-        it.margenPct,
-        unitPrice,
-        sub,
-        `"${(it.observacionPliegoPdf || '').replace(/"/g, '""')}"`,
-      ].join(',');
-    });
-    const csv = [headers.join(','), ...lines].join('\n');
-    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `cotizacion_${tender.nroProceso.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  async function handleExportItemsExcel() {
+    if (exportandoExcel) return;
+    setExportandoExcel(true);
+    setExportError(null);
+    try {
+      const res = await fetch(
+        `/api/exportar?tab=items&proceso=${encodeURIComponent(tender.nroProceso)}`
+      );
+      const json = (await res.json()) as {
+        ok: boolean;
+        headers?: string[];
+        rows?: string[][];
+      };
+      if (!json.ok || !json.headers || !json.rows) {
+        setExportError('No pudimos leer la planilla. Probá de nuevo en un minuto.');
+        return;
+      }
+      const sheet = buildItemsExport({ headers: json.headers, rows: json.rows }, tender);
+      downloadXlsx(itemsFileName(tender.nroProceso), sheet);
+    } catch {
+      setExportError('No pudimos generar el Excel. Probá de nuevo en un minuto.');
+    } finally {
+      setExportandoExcel(false);
+    }
   }
 
   function copyProcessId() {
@@ -507,18 +493,24 @@ export function PliegoDetailPanel({
                     {formatARS(totalOfertaSimulada)}
                   </span>
                 </div>
-                {tender.items.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={handleExportQuoteCsv}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Exportar CSV</span>
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  onClick={handleExportItemsExcel}
+                  disabled={exportandoExcel}
+                  title="Descargar en Excel todos los renglones de esta licitación, con todas las columnas de la planilla"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium cursor-pointer disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportandoExcel ? 'Generando...' : 'Descargar Excel'}</span>
+                </button>
               </div>
             </div>
+
+            {exportError ? (
+              <div className="px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300">
+                {exportError}
+              </div>
+            ) : null}
 
             {filteredItems.length === 0 ? (
               <div className="p-6 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-800 text-xs text-slate-500 space-y-1">
