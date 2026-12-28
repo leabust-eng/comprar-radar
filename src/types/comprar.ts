@@ -125,6 +125,17 @@ export interface TenderProcess {
   documentos: TenderCircularOrDoc[];
 }
 
+/**
+ * Filas que el cliente marcó para bajar a Excel (pestaña Seleccion_Export).
+ * La marca vive en la planilla, así no se pierde al recargar ni al cambiar de equipo.
+ */
+export interface SeleccionExport {
+  /** N° de proceso marcados. */
+  licitaciones: string[];
+  /** idUnicoItem marcados, con el formato "84/3-1777-LPR26-R14". */
+  items: string[];
+}
+
 export interface DashboardDataset {
   sourceMode: 'service-account' | 'public-sheet-csv' | 'seed-demo' | 'unavailable';
   sheetIdConfigured: boolean;
@@ -133,9 +144,11 @@ export interface DashboardDataset {
   totalProcesos: number;
   totalRenglonesSheet: number;
   tenders: TenderProcess[];
+  seleccionExport: SeleccionExport;
   warnings: string[];
   /** true cuando no se pudo leer la planilla: el panel no muestra datos de ejemplo. */
   readError?: boolean;
 }
+
 
 
