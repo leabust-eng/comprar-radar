@@ -68,6 +68,16 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
     });
   }
 
+  function handleRetryRead() {
+    startSyncTransition(async () => {
+      const fresh = await refreshDatasetAction();
+      setDataset(fresh);
+      if (!fresh.readError) {
+        showToast(`Planilla leída: ${fresh.totalProcesos} procesos`);
+      }
+    });
+  }
+
   async function handleUpdateProceso(
     nroProceso: string,
     patch: {
@@ -258,6 +268,55 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
     }
     return out;
   }, [dataset.tenders, deferredGlobalItemSearch, globalIncisoFilter]);
+
+  if (dataset.readError) {
+    return (
+      <div className="max-w-[1480px] mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+        <header className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex items-start sm:items-center gap-3.5 shadow-xs">
+          <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center font-black text-base shrink-0 shadow-xs">
+            AR
+          </div>
+          <div>
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+              COMPR.AR Radar · Inteligencia de Licitaciones
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Seguimiento integral de compras públicas de materiales, obras y servicios en{' '}
+              <a
+                href="https://comprar.gob.ar/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline hover:text-blue-600"
+              >
+                comprar.gob.ar
+              </a>
+            </p>
+          </div>
+        </header>
+
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-6 py-10 sm:py-14 text-center shadow-xs">
+          <div className="w-12 h-12 mx-auto rounded-full bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white mt-3">
+            No pudimos leer la planilla
+          </h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            Probá de nuevo en un minuto.
+          </p>
+          <button
+            type="button"
+            onClick={handleRetryRead}
+            disabled={isPendingSync}
+            className="inline-flex items-center gap-2 mt-5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-slate-200 text-white dark:text-slate-900 text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isPendingSync ? 'animate-spin' : ''}`} />
+            <span>{isPendingSync ? 'Reintentando...' : 'Reintentar'}</span>
+          </button>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[1480px] mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
