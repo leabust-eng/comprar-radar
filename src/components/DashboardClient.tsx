@@ -24,7 +24,7 @@ import {
 } from '@/lib/excel-export';
 import type {
   DashboardDataset,
-  InternalPipelineStatus,
+  EstadoInterno,
   TenderProcess,
   UrgencyCategory,
 } from '@/types/comprar';
@@ -48,7 +48,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
   const [filterTipoProceso, setFilterTipoProceso] = useState('ALL');
   const [filterNaturaleza, setFilterNaturaleza] = useState('ALL');
   const [filterUrgencia, setFilterUrgencia] = useState<'ALL' | UrgencyCategory>('ALL');
-  const [filterEstadoInterno, setFilterEstadoInterno] = useState<'ALL' | InternalPipelineStatus>('ALL');
+  const [filterEstadoInterno, setFilterEstadoInterno] = useState<'ALL' | EstadoInterno>('ALL');
   const [filterProvincia, setFilterProvincia] = useState('ALL');
   const [soloNoa, setSoloNoa] = useState(false);
   const [soloPublicadasSemana, setSoloPublicadasSemana] = useState(false);
@@ -108,7 +108,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
   async function handleUpdateProceso(
     nroProceso: string,
     patch: {
-      estadoInterno: InternalPipelineStatus;
+      estadoInterno: EstadoInterno;
       responsable: string;
       notasEquipo: string;
     }
@@ -789,11 +789,12 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
               <select
                 value={filterEstadoInterno}
                 onChange={(e) =>
-                  setFilterEstadoInterno(e.target.value as 'ALL' | InternalPipelineStatus)
+                  setFilterEstadoInterno(e.target.value as 'ALL' | EstadoInterno)
                 }
                 className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
               >
                 <option value="ALL">Estado Interno: Todos</option>
+                <option value="">Sin estado</option>
                 <option value="A cotizar">A cotizar</option>
                 <option value="En análisis">En análisis</option>
                 <option value="Nuevo">Nuevo</option>
@@ -1100,7 +1101,14 @@ function UrgencyPill({
   );
 }
 
-function PipelinePill({ status }: { status: InternalPipelineStatus }) {
+function PipelinePill({ status }: { status: EstadoInterno }) {
+  if (!status) {
+    return (
+      <span className="px-2 py-0.5 rounded-full text-xs font-medium text-slate-400 dark:text-slate-500">
+        Sin estado
+      </span>
+    );
+  }
   if (status === 'A cotizar') {
     return (
       <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-blue-600 text-white">
@@ -1157,4 +1165,3 @@ function esPublicadaEnVentana(t: TenderProcess, nowMs: number): boolean {
   if (publicada === null) return false;
   return nowMs - publicada <= VENTANA_PUBLICACION_DIAS * 86_400_000;
 }
-

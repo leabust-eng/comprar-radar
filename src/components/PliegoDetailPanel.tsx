@@ -18,7 +18,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type {
-  InternalPipelineStatus,
+  EstadoInterno,
   TenderItem,
   TenderProcess,
 } from '@/types/comprar';
@@ -33,7 +33,7 @@ interface PliegoDetailPanelProps {
   onUpdateProceso: (
     nroProceso: string,
     patch: {
-      estadoInterno: InternalPipelineStatus;
+      estadoInterno: EstadoInterno;
       responsable: string;
       notasEquipo: string;
     }
@@ -45,7 +45,7 @@ interface PliegoDetailPanelProps {
   ) => Promise<void>;
 }
 
-const PIPELINE_OPTIONS: InternalPipelineStatus[] = [
+const PIPELINE_OPTIONS: Exclude<EstadoInterno, ''>[] = [
   'Nuevo',
   'En análisis',
   'A cotizar',
@@ -108,12 +108,44 @@ export function PliegoDetailPanel({
     onMarcarItems(ids, !todosLosVisiblesMarcados);
   }
 
-  async function handleSaveMeta(newStatus?: InternalPipelineStatus) {
+  // Elegir un estado guarda al instante, sin pasar por el botón Guardar.
+  // Manda el responsable y la nota que ya estaban guardados: lo escrito sin guardar no se pisa.
+  async function handleChangeEstado(nextStatus: EstadoInterno) {
     setSavingMeta(true);
     try {
       await onUpdateProceso(tender.nroProceso, {
-        estadoInterno: newStatus ?? tender.estadoInterno,
-        responsable: responsableDraft,
+        estadoInterno: nextStatus,
+        responsable: tender.responsable,
+        notasEquipo: tender.notasEquipo,
+      });
+    } finally {
+      setSavingMeta(false);
+    }
+  }
+
+  // El responsable también se guarda solo, al salir del campo.
+  async function handleResponsableBlur() {
+    const limpio = responsableDraft.trim();
+    if (limpio === tender.responsable) return;
+    setSavingMeta(true);
+    try {
+      await onUpdateProceso(tender.nroProceso, {
+        estadoInterno: tender.estadoInterno,
+        responsable: limpio,
+        notasEquipo: tender.notasEquipo,
+      });
+    } finally {
+      setSavingMeta(false);
+    }
+  }
+
+  // La nota se escribe a mano: se guarda solo con el botón.
+  async function handleSaveNota() {
+    setSavingMeta(true);
+    try {
+      await onUpdateProceso(tender.nroProceso, {
+        estadoInterno: tender.estadoInterno,
+        responsable: responsableDraft.trim(),
         notasEquipo: notasDraft,
       });
     } finally {
@@ -237,9 +269,10 @@ export function PliegoDetailPanel({
             </label>
             <select
               value={tender.estadoInterno}
-              onChange={(e) => handleSaveMeta(e.target.value as InternalPipelineStatus)}
+              onChange={(e) => handleChangeEstado(e.target.value as EstadoInterno)}
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold"
             >
+              <option value="">Sin estado</option>
               {PIPELINE_OPTIONS.map((st) => (
                 <option key={st} value={st}>
                   {st}
@@ -257,6 +290,10 @@ export function PliegoDetailPanel({
                 type="text"
                 value={responsableDraft}
                 onChange={(e) => setResponsableDraft(e.target.value)}
+                onBlur={handleResponsableBlur}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
                 placeholder="Ej: Martín G."
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
               />
@@ -278,7 +315,7 @@ export function PliegoDetailPanel({
             </div>
             <button
               type="button"
-              onClick={() => handleSaveMeta()}
+              onClick={() => handleSaveNota()}
               disabled={savingMeta}
               className="px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1 cursor-pointer shrink-0"
               title="Guardar en Google Sheet (Gestion_Interna)"
@@ -846,5 +883,3 @@ function ItemQuoteCard({
     </div>
   );
 }
-
-
