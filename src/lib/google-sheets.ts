@@ -707,6 +707,45 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
   }
 }
 
+export interface RawSheetTab {
+  headers: string[];
+  rows: string[][];
+}
+
+/**
+ * Pestaña cruda (encabezados originales de la planilla + todas sus filas).
+ * Se usa para exportar a Excel sin perder ninguna columna.
+ */
+export async function getRawSheetTab(tabName: 'Licitaciones' | 'Items'): Promise<RawSheetTab> {
+  const sheetId = (process.env.GOOGLE_SHEETS_ID || DEFAULT_SHEET_ID).trim();
+  if (!sheetId) throw new Error('No hay planilla configurada');
+
+  const saEmail = (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
+  const saKey = (process.env.GOOGLE_PRIVATE_KEY || '').trim();
+  const tab =
+    tabName === 'Items'
+      ? process.env.SHEET_TAB_ITEMS || 'Items'
+      : process.env.SHEET_TAB_LICITACIONES || 'Licitaciones';
+
+  let matrix: string[][] = [];
+  if (saEmail && saKey) {
+    const token = await getServiceAccountAccessToken(saEmail, saKey, [
+      'https://www.googleapis.com/auth/spreadsheets',
+    ]);
+    matrix = await fetchTabViaRestApi(sheetId, tab, token);
+  } else {
+    matrix = await fetchPublicTabCsv(sheetId, tab);
+  }
+
+  const headers = (matrix[0] ?? []).map((h) => String(h ?? '').trim());
+  const rows = matrix
+    .slice(1)
+    .filter((row) => row.some((cell) => String(cell ?? '').trim() !== ''))
+    .map((row) => headers.map((_, i) => String(row[i] ?? '')));
+
+  return { headers, rows };
+}
+
 const ttlSeconds = Math.max(30, Number(process.env.SHEETS_CACHE_TTL_SECONDS || '300'));
 
 export const getCachedDashboardDataset = unstable_cache(
