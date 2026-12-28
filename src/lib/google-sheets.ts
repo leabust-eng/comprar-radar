@@ -12,7 +12,7 @@ import {
 import { esProvinciaNoa, normalizarProvincia, parseFlagSiNo } from '@/lib/provincia';
 import type {
   DashboardDataset,
-  InternalPipelineStatus,
+  EstadoInterno,
   SeleccionExport,
   TenderCircularOrDoc,
   TenderItem,
@@ -28,7 +28,7 @@ export const DEFAULT_SHEET_ID = '1zifI8jiBpoX6sV69UODXRPrev5Fg0ElsAJRG14YXOOU';
 // Overlay en memoria para desarrollo / modo solo-lectura cuando aún no se configuró Service Account de escritura
 const memoryGestionOverlay = new Map<
   string,
-  { estadoInterno: InternalPipelineStatus; responsable: string; notasEquipo: string }
+  { estadoInterno: EstadoInterno; responsable: string; notasEquipo: string }
 >();
 
 const memoryQuoteOverlay = new Map<
@@ -266,7 +266,7 @@ async function fetchPublicTabCsv(sheetId: string, tabName: string): Promise<stri
 function mapRawToProcesses(
   rawProcesses: RawSheetProcessRow[],
   rawItems: RawSheetItemRow[],
-  gestionMap: Map<string, { estadoInterno: InternalPipelineStatus; responsable: string; notasEquipo: string }>,
+  gestionMap: Map<string, { estadoInterno: EstadoInterno; responsable: string; notasEquipo: string }>,
   quoteMap: Map<string, { costoUnitarioPropio: number; margenPct: number; marcaProveedorOferta?: string }>,
   circularesMap: Map<string, TenderCircularOrDoc[]>
 ): TenderProcess[] {
@@ -341,13 +341,6 @@ function mapRawToProcesses(
         }
       : heuristicaIA;
     const opening = evaluateOpeningUrgency(proc.fechaApertura, proc.horaApertura, nowMs);
-
-    const defaultInternalStatus: InternalPipelineStatus =
-      opening.categoria === 'ANOMALIA' || aiInfo.esRuidoCatalogacion
-        ? 'Descartada'
-        : opening.categoria === 'URGENTE' && aiInfo.scoreRelevanciaIA >= 90
-          ? 'A cotizar'
-          : 'Nuevo';
 
     const savedGestion =
       memoryGestionOverlay.get(proc.nroProceso) ?? gestionMap.get(proc.nroProceso);
@@ -484,8 +477,9 @@ function mapRawToProcesses(
       cantidadRenglones: proc.totalRenglonesReportado ?? mappedItems.length,
       cantidadCirculares: docs.filter((d) => d.tipoDoc === 'Circular').length,
 
-      estadoInterno: savedGestion?.estadoInterno ?? defaultInternalStatus,
-      responsable: savedGestion?.responsable ?? (aiInfo.esRuidoCatalogacion ? 'Filtro IA' : 'Sin asignar'),
+      // Sin estado guardado no se inventa ninguno: el proceso arranca sin estado.
+      estadoInterno: savedGestion?.estadoInterno ?? '',
+      responsable: savedGestion?.responsable ?? '',
       notasEquipo: savedGestion?.notasEquipo ?? '',
 
       items: mappedItems,
@@ -641,14 +635,14 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
 
       const gestionMap = new Map<
         string,
-        { estadoInterno: InternalPipelineStatus; responsable: string; notasEquipo: string }
+        { estadoInterno: EstadoInterno; responsable: string; notasEquipo: string }
       >();
       for (const g of matrixToObjects(gestMatrix)) {
         const id = pickField(g, ['nroproceso', 'nproceso']);
         if (!id) continue;
         gestionMap.set(id, {
-          estadoInterno: (pickField(g, ['estadopipeline', 'estado'], 'Nuevo') as InternalPipelineStatus),
-          responsable: pickField(g, ['responsable'], 'Sin asignar'),
+          estadoInterno: pickField(g, ['estadopipeline', 'estado'], '') as EstadoInterno,
+          responsable: pickField(g, ['responsable'], ''),
           notasEquipo: pickField(g, ['notasequipo', 'notas']),
         });
       }
@@ -796,7 +790,7 @@ export const getCachedDashboardDataset = unstable_cache(
  */
 export async function saveGestionInterna(payload: {
   nroProceso: string;
-  estadoInterno: InternalPipelineStatus;
+  estadoInterno: EstadoInterno;
   responsable: string;
   notasEquipo: string;
 }): Promise<{ persistedToSheet: boolean }> {
