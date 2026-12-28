@@ -56,6 +56,15 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
   // Se inicializa en el cliente para no romper la hidratación (SSR vs. navegador).
   const [nowMs, setNowMs] = useState(0);
 
+  // Filas que el cliente marcó para bajar a Excel. Viven en la planilla (Seleccion_Export),
+  // por eso arrancan con lo que vino leído desde el servidor.
+  const [licitacionesMarcadas, setLicitacionesMarcadas] = useState<Set<string>>(
+    () => new Set(initialDataset.seleccionExport?.licitaciones ?? [])
+  );
+  const [itemsMarcados, setItemsMarcados] = useState<Set<string>>(
+    () => new Set(initialDataset.seleccionExport?.items ?? [])
+  );
+
   useEffect(() => {
     setNowMs(Date.now());
   }, []);
@@ -78,6 +87,8 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
     startSyncTransition(async () => {
       const fresh = await refreshDatasetAction();
       setDataset(fresh);
+      setLicitacionesMarcadas(new Set(fresh.seleccionExport?.licitaciones ?? []));
+      setItemsMarcados(new Set(fresh.seleccionExport?.items ?? []));
       showToast(
         `Sincronizado (${fresh.totalProcesos} procesos · modo ${fresh.sourceMode})`
       );
@@ -159,8 +170,8 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
 
   async function handleExportLicitaciones() {
     if (exportandoExcel) return;
-    if (filteredTenders.length === 0) {
-      showToast('No hay licitaciones para exportar con estos filtros');
+    if (marcadasParaExportar.length === 0) {
+      showToast('Marcá al menos una licitación para bajar el Excel');
       return;
     }
     setExportandoExcel(true);
@@ -177,15 +188,76 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
       }
       const sheet = buildLicitacionesExport(
         { headers: json.headers, rows: json.rows },
-        filteredTenders
+        marcadasParaExportar
       );
       downloadXlsx(licitacionesFileName(), sheet);
-      showToast(`Excel generado con ${filteredTenders.length} licitaciones`);
+      showToast(
+        `Excel generado con ${marcadasParaExportar.length} licitacion${
+          marcadasParaExportar.length === 1 ? '' : 'es'
+        } marcada${marcadasParaExportar.length === 1 ? '' : 's'}`
+      );
     } catch {
       showToast('No pudimos generar el Excel. Probá de nuevo en un minuto.');
     } finally {
       setExportandoExcel(false);
     }
+  }
+
+  /** Guarda la marca en la planilla; si no se puede, avisa y la deja en la sesión. */
+  async function persistirSeleccion(
+    tipo: 'licitacion' | 'item',
+    claves: string[],
+    marcado: boolean
+  ) {
+    if (claves.length === 0) return;
+    try {
+      const res = await fetch('/api/seleccion', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tipo, claves, marcado }),
+      });
+      const json = (await res.json()) as { ok: boolean; persistedToSheet?: boolean };
+      if (!json.ok) {
+        showToast('No pudimos guardar la marca en la planilla');
+      } else if (!json.persistedToSheet) {
+        showToast('Marca guardada solo en esta sesión');
+      }
+    } catch {
+      showToast('No pudimos guardar la marca en la planilla');
+    }
+  }
+
+  function alternarLicitacion(nroProceso: string, marcada: boolean) {
+    setLicitacionesMarcadas((prev) => {
+      const next = new Set(prev);
+      if (marcada) next.add(nroProceso);
+      else next.delete(nroProceso);
+      return next;
+    });
+    void persistirSeleccion('licitacion', [nroProceso], marcada);
+  }
+
+  function alternarItem(idUnicoItem: string, marcado: boolean) {
+    setItemsMarcados((prev) => {
+      const next = new Set(prev);
+      if (marcado) next.add(idUnicoItem);
+      else next.delete(idUnicoItem);
+      return next;
+    });
+    void persistirSeleccion('item', [idUnicoItem], marcado);
+  }
+
+  function marcarItems(ids: string[], marcado: boolean) {
+    if (ids.length === 0) return;
+    setItemsMarcados((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) {
+        if (marcado) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+    void persistirSeleccion('item', ids, marcado);
   }
 
   // Opciones dinámicas de Rubro IA
@@ -294,6 +366,36 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
     soloPublicadasSemana,
     nowMs,
   ]);
+
+  // Marcadas para el Excel, en el orden que se ve en pantalla.
+  // Si alguna quedó fuera por un filtro, igual se exporta y va al final.
+  const marcadasParaExportar = useMemo(() => {
+    const visibles = filteredTenders.filter((t) => licitacionesMarcadas.has(t.nroProceso));
+    const visiblesSet = new Set(visibles.map((t) => t.nroProceso));
+    const fueraDeFiltro = dataset.tenders.filter(
+      (t) => licitacionesMarcadas.has(t.nroProceso) && !visiblesSet.has(t.nroProceso)
+    );
+    return [...visibles, ...fueraDeFiltro];
+  }, [filteredTenders, dataset.tenders, licitacionesMarcadas]);
+
+  const todasVisiblesMarcadas =
+    filteredTenders.length > 0 &&
+    filteredTenders.every((t) => licitacionesMarcadas.has(t.nroProceso));
+
+  function marcarTodasVisibles() {
+    const visibles = filteredTenders.map((t) => t.nroProceso);
+    if (visibles.length === 0) return;
+    const marcar = !todasVisiblesMarcadas;
+    setLicitacionesMarcadas((prev) => {
+      const next = new Set(prev);
+      for (const id of visibles) {
+        if (marcar) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+    void persistirSeleccion('licitacion', visibles, marcar);
+  }
 
   const publicadasRecientes = useMemo(
     () =>
@@ -706,10 +808,26 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
             {/* LISTA IZQUIERDA (35 PROCESOS) */}
             <div className="xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
               <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50/70 dark:bg-slate-950/50">
-                <span className="font-bold flex items-center gap-1.5">
-                  <Filter className="w-3.5 h-3.5 text-blue-600" />
-                  <span>{filteredTenders.length} procesos encontrados</span>
-                </span>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="font-bold flex items-center gap-1.5">
+                    <Filter className="w-3.5 h-3.5 text-blue-600" />
+                    <span>{filteredTenders.length} procesos encontrados</span>
+                  </span>
+                  <label className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={todasVisiblesMarcadas}
+                      onChange={marcarTodasVisibles}
+                      className="accent-blue-600 cursor-pointer"
+                    />
+                    <span>{todasVisiblesMarcadas ? 'Desmarcar todas' : 'Marcar todas'}</span>
+                  </label>
+                  {licitacionesMarcadas.size > 0 ? (
+                    <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white font-bold tabular-nums">
+                      {licitacionesMarcadas.size} marcada{licitacionesMarcadas.size === 1 ? '' : 's'}
+                    </span>
+                  ) : null}
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="flex items-center gap-1.5 text-slate-500">
                     <span className="hidden sm:inline">Orden:</span>
@@ -726,11 +844,17 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
                     type="button"
                     onClick={handleExportLicitaciones}
                     disabled={exportandoExcel}
-                    title="Descargar en Excel las licitaciones que estás viendo, con todas las columnas de la planilla"
+                    title="Descargar en Excel las licitaciones marcadas, con todas las columnas de la planilla"
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-600 cursor-pointer disabled:opacity-60"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
-                    <span>{exportandoExcel ? 'Generando...' : 'Descargar Excel'}</span>
+                    <span>
+                      {exportandoExcel
+                        ? 'Generando...'
+                        : licitacionesMarcadas.size > 0
+                          ? `Descargar Excel (${licitacionesMarcadas.size})`
+                          : 'Descargar Excel'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -747,12 +871,22 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
                       <div
                         key={t.nroProceso}
                         onClick={() => setSelectedId(t.nroProceso)}
-                        className={`p-3.5 cursor-pointer transition ${
+                        className={`p-3.5 cursor-pointer transition flex items-start gap-2.5 ${
                           selected
                             ? 'bg-blue-50/80 dark:bg-blue-950/40 border-l-4 border-l-blue-600'
                             : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                         }`}
                       >
+                        <input
+                          type="checkbox"
+                          checked={licitacionesMarcadas.has(t.nroProceso)}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => alternarLicitacion(t.nroProceso, e.target.checked)}
+                          title="Marcar para bajar al Excel"
+                          aria-label={`Marcar ${t.nroProceso} para el Excel`}
+                          className="mt-0.5 accent-blue-600 cursor-pointer shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
@@ -804,6 +938,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
                             <strong>{t.cantidadRenglones}</strong> rengl.
                           </span>
                         </div>
+                        </div>
                       </div>
                     );
                   })
@@ -816,6 +951,9 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
               {activeTender ? (
                 <PliegoDetailPanel
                   tender={activeTender}
+                  itemsMarcados={itemsMarcados}
+                  onToggleItem={alternarItem}
+                  onMarcarItems={marcarItems}
                   onUpdateProceso={handleUpdateProceso}
                   onUpdateItemQuote={handleUpdateItemQuote}
                 />
@@ -1019,3 +1157,4 @@ function esPublicadaEnVentana(t: TenderProcess, nowMs: number): boolean {
   if (publicada === null) return false;
   return nowMs - publicada <= VENTANA_PUBLICACION_DIAS * 86_400_000;
 }
+
