@@ -677,7 +677,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
                   <select
                     value={orden}
                     onChange={(e) => setOrden(e.target.value as 'apertura' | 'recientes')}
-                    className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium cursor-pointer"
                   >
                     <option value="apertura">Apertura (lo que cierra antes)</option>
                     <option value="recientes">Más recientes primero</option>
