@@ -126,7 +126,7 @@ export interface TenderProcess {
 }
 
 export interface DashboardDataset {
-  sourceMode: 'service-account' | 'public-sheet-csv' | 'seed-demo';
+  sourceMode: 'service-account' | 'public-sheet-csv' | 'seed-demo' | 'unavailable';
   sheetIdConfigured: boolean;
   writeEnabled: boolean;
   syncedAtIso: string;
@@ -134,5 +134,8 @@ export interface DashboardDataset {
   totalRenglonesSheet: number;
   tenders: TenderProcess[];
   warnings: string[];
+  /** true cuando no se pudo leer la planilla: el panel no muestra datos de ejemplo. */
+  readError?: boolean;
 }
+
 
