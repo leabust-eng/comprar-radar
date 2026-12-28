@@ -541,7 +541,7 @@ export function PliegoDetailPanel({
                   onClick={handleExportItemsExcel}
                   disabled={exportandoExcel}
                   title="Descargar en Excel los renglones marcados de esta licitación, con todas las columnas de la planilla"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#217346] dark:border-[#217346] bg-[#217346] dark:bg-[#217346] hover:bg-[#185c37] dark:hover:bg-[#185c37] font-medium text-white cursor-pointer disabled:opacity-60"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>
