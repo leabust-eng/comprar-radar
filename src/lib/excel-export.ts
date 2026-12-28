@@ -358,9 +358,14 @@ export function buildLicitacionesExport(
 }
 
 /** Ítems de una licitación: columnas de la planilla tal cual + columnas del panel. */
-export function buildItemsExport(raw: RawSheetData, tender: TenderProcess): XlsxSheet {
+export function buildItemsExport(
+  raw: RawSheetData,
+  tender: TenderProcess,
+  soloRenglones?: number[]
+): XlsxSheet {
   const headers = raw.headers.length ? raw.headers : ['N° proceso'];
   const itemNumberIndex = headers.findIndex((h) => normalizeHeader(h) === 'nodeitem');
+  const renglonesPedidos = soloRenglones ? new Set(soloRenglones) : null;
 
   const itemsByNumber = new Map<number, TenderProcess['items'][number]>();
   for (const item of tender.items) itemsByNumber.set(item.nroItem, item);
@@ -370,7 +375,13 @@ export function buildItemsExport(raw: RawSheetData, tender: TenderProcess): Xlsx
     ...ITEMS_DERIVED.map(({ header, width }) => ({ header, width })),
   ];
 
-  const rows: XlsxCell[][] = raw.rows.map((rawRow) => {
+  const rows: XlsxCell[][] = raw.rows
+    .filter((rawRow) => {
+      if (!renglonesPedidos) return true;
+      const numero = Number((rawRow[itemNumberIndex] ?? '').toString().trim());
+      return renglonesPedidos.has(numero);
+    })
+    .map((rawRow) => {
     const base = headers.map((header, i) => rawCellValue(rawRow[i] ?? '', header));
     const itemNumber = Number((rawRow[itemNumberIndex] ?? '').toString().trim());
     const item = itemsByNumber.get(itemNumber);
@@ -429,3 +440,4 @@ export function downloadXlsx(fileName: string, sheet: XlsxSheet): void {
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
