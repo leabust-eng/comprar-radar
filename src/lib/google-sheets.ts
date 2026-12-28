@@ -13,6 +13,7 @@ import { esProvinciaNoa, normalizarProvincia, parseFlagSiNo } from '@/lib/provin
 import type {
   DashboardDataset,
   InternalPipelineStatus,
+  SeleccionExport,
   TenderCircularOrDoc,
   TenderItem,
   TenderProcess,
@@ -34,6 +35,33 @@ const memoryQuoteOverlay = new Map<
   string,
   { costoUnitarioPropio: number; margenPct: number; marcaProveedorOferta?: string }
 >();
+
+// Overlay en memoria de las marcas para exportar (modo demo / lectura pública)
+const memorySeleccionOverlay = new Map<string, boolean>();
+
+/** Pestaña donde queda guardado qué filas marcó el cliente para bajar a Excel. */
+const SELECCION_TAB_DEFAULT = 'Seleccion_Export';
+const SELECCION_HEADERS = ['tipo', 'clave', 'marcado', 'actualizado_at'];
+
+export type SeleccionTipo = 'licitacion' | 'item';
+
+function seleccionTabName(): string {
+  return process.env.SHEET_TAB_SELECCION || SELECCION_TAB_DEFAULT;
+}
+
+function seleccionKey(tipo: string, clave: string): string {
+  return `${tipo}|${clave}`;
+}
+
+/** "SI", "Sí", "TRUE", "1" o "X" cuentan como marcado. */
+function esMarcado(raw: unknown): boolean {
+  const valor = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return valor === 'si' || valor === 'true' || valor === '1' || valor === 'x';
+}
 
 function normalizeHeaderKey(header: string): string {
   return (header || '')
@@ -566,6 +594,7 @@ function datasetNoDisponible(opts: {
     totalProcesos: 0,
     totalRenglonesSheet: 0,
     tenders: [],
+    seleccionExport: { licitaciones: [], items: [] },
     warnings: [],
     readError: true,
   };
@@ -597,13 +626,15 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
         'https://www.googleapis.com/auth/spreadsheets',
       ]);
 
-      const [licMatrix, itemsMatrix, circMatrix, gestMatrix, cotMatrix] = await Promise.all([
-        fetchTabViaRestApi(sheetId, tabLicitaciones, token),
-        fetchTabViaRestApi(sheetId, tabItems, token),
-        fetchTabViaRestApi(sheetId, tabCirculares, token),
-        fetchTabViaRestApi(sheetId, tabGestion, token),
-        fetchTabViaRestApi(sheetId, tabCotizaciones, token),
-      ]);
+      const [licMatrix, itemsMatrix, circMatrix, gestMatrix, cotMatrix, seleccionExport] =
+        await Promise.all([
+          fetchTabViaRestApi(sheetId, tabLicitaciones, token),
+          fetchTabViaRestApi(sheetId, tabItems, token),
+          fetchTabViaRestApi(sheetId, tabCirculares, token),
+          fetchTabViaRestApi(sheetId, tabGestion, token),
+          fetchTabViaRestApi(sheetId, tabCotizaciones, token),
+          readSeleccionTab(sheetId, token),
+        ]);
 
       const rawProcs = parseProcessRowsFromObjects(matrixToObjects(licMatrix));
       const rawItems = parseItemRowsFromObjects(matrixToObjects(itemsMatrix));
@@ -667,6 +698,7 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
         totalProcesos: tenders.length,
         totalRenglonesSheet: rawItems.length,
         tenders,
+        seleccionExport,
         warnings,
         readError: false,
       };
@@ -693,6 +725,7 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
       totalProcesos: tenders.length,
       totalRenglonesSheet: rawItems.length,
       tenders,
+      seleccionExport: { licitaciones: [], items: [] },
       warnings: [
         'Conectado a Google Sheets en modo Lectura Pública. Para guardar estados y cotizaciones de vuelta en el Sheet, agregá GOOGLE_SERVICE_ACCOUNT_EMAIL y GOOGLE_PRIVATE_KEY.',
       ],
@@ -935,3 +968,113 @@ export async function saveCotizacionItem(payload: {
 
 
 
+
+
+/**
+ * Crea la pestaña si todavía no existe. Si ya está, Google devuelve 400 y seguimos.
+ */
+async function ensureSheetTab(
+  sheetId: string,
+  tabName: string,
+  accessToken: string
+): Promise<void> {
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    sheetId
+  )}:batchUpdate`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ requests: [{ addSheet: { properties: { title: tabName } } }] }),
+    cache: 'no-store',
+  });
+  if (!res.ok && res.status !== 400) {
+    throw new Error(`No se pudo preparar la pestaña ${tabName} (${res.status})`);
+  }
+}
+
+/**
+ * Lee la pestaña de selección: qué licitaciones y qué renglones marcó el cliente.
+ */
+async function readSeleccionTab(sheetId: string, accessToken: string): Promise<SeleccionExport> {
+  const matrix = await fetchTabViaRestApi(sheetId, seleccionTabName(), accessToken);
+  const licitaciones: string[] = [];
+  const items: string[] = [];
+
+  for (let i = 1; i < matrix.length; i++) {
+    const row = matrix[i] ?? [];
+    const tipo = String(row[0] ?? '').trim().toLowerCase();
+    const clave = String(row[1] ?? '').trim();
+    if (!clave || !esMarcado(row[2])) continue;
+    if (tipo === 'licitacion') licitaciones.push(clave);
+    else if (tipo === 'item') items.push(clave);
+  }
+
+  return { licitaciones, items };
+}
+
+/**
+ * Guarda (o destilda) las marcas del cliente en la pestaña Seleccion_Export.
+ * Cada clave queda con una fila propia: marcado = SI / NO.
+ */
+export async function saveSeleccionExport(
+  cambios: { tipo: SeleccionTipo; clave: string; marcado: boolean }[]
+): Promise<{ persistedToSheet: boolean }> {
+  for (const cambio of cambios) {
+    memorySeleccionOverlay.set(seleccionKey(cambio.tipo, cambio.clave), cambio.marcado);
+  }
+
+  const sheetId = (process.env.GOOGLE_SHEETS_ID || DEFAULT_SHEET_ID).trim();
+  const saEmail = (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
+  const saKey = (process.env.GOOGLE_PRIVATE_KEY || '').trim();
+
+  if (!sheetId || !saEmail || !saKey) {
+    return { persistedToSheet: false };
+  }
+
+  const token = await getServiceAccountAccessToken(saEmail, saKey, [
+    'https://www.googleapis.com/auth/spreadsheets',
+  ]);
+
+  const tab = seleccionTabName();
+  await ensureSheetTab(sheetId, tab, token);
+
+  const existing = await fetchTabViaRestApi(sheetId, tab, token);
+  const filas = new Map<string, string[]>();
+
+  for (let i = 1; i < existing.length; i++) {
+    const row = existing[i] ?? [];
+    const tipo = String(row[0] ?? '').trim().toLowerCase();
+    const clave = String(row[1] ?? '').trim();
+    if (!tipo || !clave) continue;
+    filas.set(seleccionKey(tipo, clave), [tipo, clave, String(row[2] ?? ''), String(row[3] ?? '')]);
+  }
+
+  const ahoraIso = new Date().toISOString();
+  for (const cambio of cambios) {
+    const clave = String(cambio.clave || '').trim();
+    if (!clave) continue;
+    const tipo = cambio.tipo;
+    filas.set(seleccionKey(tipo, clave), [tipo, clave, cambio.marcado ? 'SI' : 'NO', ahoraIso]);
+  }
+
+  const values = [SELECCION_HEADERS, ...Array.from(filas.values())];
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    sheetId
+  )}/values/${encodeURIComponent(`${tab}!A1:D${values.length}`)}?valueInputOption=USER_ENTERED`;
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ values }),
+  });
+  if (!res.ok) {
+    throw new Error(`No se pudo guardar la selección en ${tab} (${res.status})`);
+  }
+
+  return { persistedToSheet: true };
+}
