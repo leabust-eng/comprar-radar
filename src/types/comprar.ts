@@ -46,6 +46,27 @@ export interface TenderItem {
   marcaProveedorOferta?: string;
 }
 
+/**
+ * Naturaleza de un renglón propio de costo (los que carga Lean, no los del pliego).
+ */
+export type TipoLineaCosto = 'Mano de obra' | 'Material' | 'Otro';
+
+/**
+ * Renglón propio de costo, cargado a mano y repartido entre los ítems del pliego.
+ * Lo que queda con idUnicoItem vacío no está en ningún ítem: no se cobra.
+ */
+export interface CostLine {
+  idLinea: string;
+  nroProceso: string;
+  descripcion: string;
+  tipo: TipoLineaCosto;
+  unidad: string;
+  cantidad: number;
+  costoUnitario: number;
+  /** idUnicoItem del ítem del pliego al que está asignado. '' = sin asignar. */
+  idUnicoItem: string;
+}
+
 export interface TenderCircularOrDoc {
   idDoc: string;
   nroProceso: string;
@@ -129,6 +150,9 @@ export interface TenderProcess {
   // Relaciones 1:N
   items: TenderItem[];
   documentos: TenderCircularOrDoc[];
+
+  /** Renglones propios de costo (pestaña Cotizacion_Lineas), repartidos entre los ítems. */
+  lineasCosto: CostLine[];
 }
 
 /**

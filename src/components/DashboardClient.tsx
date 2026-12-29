@@ -23,6 +23,7 @@ import {
   licitacionesFileName,
 } from '@/lib/excel-export';
 import type {
+  CostLine,
   DashboardDataset,
   EstadoInterno,
   TenderProcess,
@@ -166,6 +167,35 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
     if (json.ok && json.persistedToSheet) {
       showToast(`Cotización guardada en Google Sheet (${idUnicoItem})`);
     }
+  }
+
+  async function handleSaveLineas(nroProceso: string, lineas: CostLine[]) {
+    setDataset((prev) => ({
+      ...prev,
+      tenders: prev.tenders.map((t) =>
+        t.nroProceso === nroProceso ? { ...t, lineasCosto: lineas } : t
+      ),
+    }));
+
+    const res = await fetch('/api/lineas', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nroProceso, lineas }),
+    });
+    const json = (await res.json()) as {
+      ok: boolean;
+      persistedToSheet?: boolean;
+      error?: string;
+    };
+    if (!json.ok) {
+      showToast(`No se pudieron guardar los renglones: ${json.error || 'error desconocido'}`);
+      throw new Error(json.error || 'No se pudieron guardar los renglones');
+    }
+    showToast(
+      json.persistedToSheet
+        ? 'Renglones guardados en Google Sheet (Cotizacion_Lineas)'
+        : 'Renglones guardados solo en esta sesión'
+    );
   }
 
   async function handleExportLicitaciones() {
@@ -957,6 +987,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
                   onMarcarItems={marcarItems}
                   onUpdateProceso={handleUpdateProceso}
                   onUpdateItemQuote={handleUpdateItemQuote}
+                  onSaveLineas={handleSaveLineas}
                 />
               ) : (
                 <div className="p-10 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
