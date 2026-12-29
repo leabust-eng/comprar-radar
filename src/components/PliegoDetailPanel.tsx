@@ -943,6 +943,11 @@ export function PliegoDetailPanel({
                 </button>
               </div>
 
+              <p className="text-slate-500 dark:text-slate-400">
+                Los importes van con coma decimal (ej: <span className="font-mono">62.016,67</span>).
+                Las cantidades también aceptan coma (ej: <span className="font-mono">0,5</span>).
+              </p>
+
               {lineas.length === 0 ? (
                 <p className="text-slate-500 dark:text-slate-400 py-1">
                   Cargá tus horas y materiales como los tenés en tu sistema. Después los repartís
@@ -1282,6 +1287,7 @@ function LineaCostoRow({
         <input
           type="number"
           value={cantidad}
+          placeholder="0"
           onChange={(e) => {
             setCantidad(e.target.value);
             onCambiar(linea.idLinea, { cantidad: Number(e.target.value) || 0 });
@@ -1306,6 +1312,7 @@ function LineaCostoRow({
         <input
           type="number"
           value={costo}
+          placeholder="0,00"
           onChange={(e) => {
             setCosto(e.target.value);
             onCambiar(linea.idLinea, { costoUnitario: Number(e.target.value) || 0 });
@@ -1427,6 +1434,7 @@ function ItemEstructuraCard({
                   <input
                     type="number"
                     value={String(l.cantidad)}
+                    placeholder="0"
                     onChange={(e) => onCambiar(l.idLinea, { cantidad: Number(e.target.value) || 0 })}
                     onBlur={() => onEditar(l.idLinea, { cantidad: Number(l.cantidad) || 0 })}
                     className="w-full px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-right"
@@ -1437,6 +1445,7 @@ function ItemEstructuraCard({
                   <input
                     type="number"
                     value={String(l.costoUnitario)}
+                    placeholder="0,00"
                     onChange={(e) =>
                       onCambiar(l.idLinea, { costoUnitario: Number(e.target.value) || 0 })
                     }
@@ -1494,6 +1503,7 @@ function ItemEstructuraCard({
             <input
               type="number"
               value={margen}
+              placeholder="22"
               onChange={(e) => setMargen(e.target.value)}
               onBlur={commitMargen}
               className="w-16 px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-right"
