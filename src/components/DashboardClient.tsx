@@ -25,6 +25,7 @@ import {
 import type {
   CostLine,
   DashboardDataset,
+  OfertaAlternativa,
   EstadoInterno,
   TenderProcess,
   UrgencyCategory,
@@ -195,6 +196,39 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
       json.persistedToSheet
         ? 'Renglones guardados en Google Sheet (Cotizacion_Lineas)'
         : 'Renglones guardados solo en esta sesión'
+    );
+  }
+
+  async function handleSaveOfertas(nroProceso: string, ofertas: OfertaAlternativa[]) {
+    setDataset((prev) => ({
+      ...prev,
+      tenders: prev.tenders.map((t) =>
+        t.nroProceso !== nroProceso
+          ? t
+          : {
+              ...t,
+              items: t.items.map((it) => ({
+                ...it,
+                ofertasAlternativas: ofertas.filter((o) => o.idUnicoItem === it.idUnicoItem),
+              })),
+            }
+      ),
+    }));
+
+    const res = await fetch('/api/ofertas', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nroProceso, ofertas }),
+    });
+    const json = (await res.json()) as { ok: boolean; persistedToSheet?: boolean; error?: string };
+    if (!json.ok) {
+      showToast(`No se pudieron guardar las ofertas: ${json.error || 'error desconocido'}`);
+      throw new Error(json.error || 'No se pudieron guardar las ofertas');
+    }
+    showToast(
+      json.persistedToSheet
+        ? 'Ofertas guardadas en Google Sheet (Cotizacion_Ofertas)'
+        : 'Ofertas guardadas solo en esta sesión'
     );
   }
 
@@ -988,6 +1022,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
                   onUpdateProceso={handleUpdateProceso}
                   onUpdateItemQuote={handleUpdateItemQuote}
                   onSaveLineas={handleSaveLineas}
+                  onSaveOfertas={handleSaveOfertas}
                 />
               ) : (
                 <div className="p-10 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
