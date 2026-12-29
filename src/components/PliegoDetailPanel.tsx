@@ -523,14 +523,14 @@ export function PliegoDetailPanel({
       </div>
 
       {/* PESTAÑAS INTERNAS DE LA FICHA 360° */}
-      <div className="px-4 pt-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+      <div className="px-4 pt-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           onClick={() => setSubTab('variables')}
           className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer ${
             subTab === 'variables'
-              ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/30'
-              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400 bg-[rgba(245,158,11,0.20)] ring-1 ring-[rgba(245,158,11,0.55)] shadow-[0_1px_2px_rgba(2,6,23,0.55)]'
+              : 'border-transparent bg-[#22345a] ring-1 ring-[#46628f] text-[#dbe4f0] shadow-[0_1px_2px_rgba(2,6,23,0.55)] hover:bg-[#2f4a76] hover:ring-[#7ea3d8] hover:text-white'
           }`}
         >
           1. Variables &amp; Cronograma
@@ -540,8 +540,8 @@ export function PliegoDetailPanel({
           onClick={() => setSubTab('renglones')}
           className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer ${
             subTab === 'renglones'
-              ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/30'
-              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400 bg-[rgba(245,158,11,0.20)] ring-1 ring-[rgba(245,158,11,0.55)] shadow-[0_1px_2px_rgba(2,6,23,0.55)]'
+              : 'border-transparent bg-[#22345a] ring-1 ring-[#46628f] text-[#dbe4f0] shadow-[0_1px_2px_rgba(2,6,23,0.55)] hover:bg-[#2f4a76] hover:ring-[#7ea3d8] hover:text-white'
           }`}
         >
           2. Renglones &amp; Cotizador ({tender.items.length}/{tender.cantidadRenglones})
@@ -551,8 +551,8 @@ export function PliegoDetailPanel({
           onClick={() => setSubTab('requisitos')}
           className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer ${
             subTab === 'requisitos'
-              ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/30'
-              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400 bg-[rgba(245,158,11,0.20)] ring-1 ring-[rgba(245,158,11,0.55)] shadow-[0_1px_2px_rgba(2,6,23,0.55)]'
+              : 'border-transparent bg-[#22345a] ring-1 ring-[#46628f] text-[#dbe4f0] shadow-[0_1px_2px_rgba(2,6,23,0.55)] hover:bg-[#2f4a76] hover:ring-[#7ea3d8] hover:text-white'
           }`}
         >
           3. Garantías &amp; Documentos ({tender.documentos.length})
@@ -562,8 +562,8 @@ export function PliegoDetailPanel({
           onClick={() => setSubTab('cotizacion')}
           className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer inline-flex items-center gap-1.5 ${
             subTab === 'cotizacion'
-              ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/30'
-              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400 bg-[rgba(245,158,11,0.20)] ring-1 ring-[rgba(245,158,11,0.55)] shadow-[0_1px_2px_rgba(2,6,23,0.55)]'
+              : 'border-transparent bg-[#22345a] ring-1 ring-[#46628f] text-[#dbe4f0] shadow-[0_1px_2px_rgba(2,6,23,0.55)] hover:bg-[#2f4a76] hover:ring-[#7ea3d8] hover:text-white'
           }`}
         >
           <Layers className="w-3.5 h-3.5" />
