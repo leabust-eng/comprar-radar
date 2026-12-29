@@ -9,20 +9,27 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileDown,
   FileSpreadsheet,
   FileText,
+  Layers,
   MapPin,
+  Plus,
   Save,
   ShieldCheck,
   Sparkles,
+  Trash2,
   UserCheck,
 } from 'lucide-react';
 import type {
+  CostLine,
   EstadoInterno,
   TenderItem,
   TenderProcess,
+  TipoLineaCosto,
 } from '@/types/comprar';
 import { buildItemsExport, downloadXlsx, itemsFileName } from '@/lib/excel-export';
+import { downloadCotizacionPdf } from '@/lib/pdf-cotizacion';
 
 interface PliegoDetailPanelProps {
   tender: TenderProcess;
@@ -43,6 +50,8 @@ interface PliegoDetailPanelProps {
     idUnicoItem: string,
     patch: { costoUnitarioPropio: number; margenPct: number }
   ) => Promise<void>;
+  /** Guarda los renglones propios de costo repartidos entre los ítems del pliego. */
+  onSaveLineas: (nroProceso: string, lineas: CostLine[]) => Promise<void>;
 }
 
 const PIPELINE_OPTIONS: Exclude<EstadoInterno, ''>[] = [
@@ -64,8 +73,11 @@ export function PliegoDetailPanel({
   onMarcarItems,
   onUpdateProceso,
   onUpdateItemQuote,
+  onSaveLineas,
 }: PliegoDetailPanelProps) {
-  const [subTab, setSubTab] = useState<'variables' | 'renglones' | 'requisitos'>('variables');
+  const [subTab, setSubTab] = useState<
+    'variables' | 'renglones' | 'requisitos' | 'cotizacion'
+  >('variables');
   const [itemFilter, setItemFilter] = useState('');
   const [responsableDraft, setResponsableDraft] = useState(tender.responsable);
   const [notasDraft, setNotasDraft] = useState(tender.notasEquipo);
@@ -75,6 +87,13 @@ export function PliegoDetailPanel({
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportListo, setExportListo] = useState(false);
 
+  // Renglones propios de costo repartidos entre los ítems del pliego (Cotizacion_Lineas)
+  const [lineas, setLineas] = useState<CostLine[]>(tender.lineasCosto ?? []);
+  const [guardandoLineas, setGuardandoLineas] = useState(false);
+  const [lineasMsg, setLineasMsg] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [pdfListo, setPdfListo] = useState(false);
+
   // Sincronizar borradores locales cuando cambia el proceso seleccionado
   const [prevId, setPrevId] = useState(tender.nroProceso);
   if (prevId !== tender.nroProceso) {
@@ -82,6 +101,85 @@ export function PliegoDetailPanel({
     setResponsableDraft(tender.responsable);
     setNotasDraft(tender.notasEquipo);
     setItemFilter('');
+    setLineas(tender.lineasCosto ?? []);
+    setLineasMsg(null);
+    setPdfError(null);
+    setPdfListo(false);
+  }
+
+  const lineasSinAsignar = lineas.filter(
+    (l) => !l.idUnicoItem || !tender.items.some((it) => it.idUnicoItem === l.idUnicoItem)
+  );
+  const itemsConLineas = tender.items.filter((it) =>
+    lineas.some((l) => l.idUnicoItem === it.idUnicoItem)
+  );
+  const totalSinAsignar = lineasSinAsignar.reduce(
+    (acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0),
+    0
+  );
+
+  async function persistirLineas(next: CostLine[]) {
+    setLineas(next);
+    setGuardandoLineas(true);
+    setLineasMsg(null);
+    try {
+      await onSaveLineas(tender.nroProceso, next);
+    } catch {
+      setLineasMsg('No pudimos guardar los renglones en la planilla.');
+    } finally {
+      setGuardandoLineas(false);
+    }
+  }
+
+  function agregarLinea(idUnicoItem = '') {
+    const nueva: CostLine = {
+      idLinea: `${tender.nroProceso}-L${Date.now().toString(36)}${Math.random()
+        .toString(36)
+        .slice(2, 5)}`,
+      nroProceso: tender.nroProceso,
+      descripcion: '',
+      tipo: 'Material',
+      unidad: 'un',
+      cantidad: 1,
+      costoUnitario: 0,
+      idUnicoItem,
+    };
+    setLineas((prev) => [...prev, nueva]);
+  }
+
+  function cambiarLinea(idLinea: string, patch: Partial<CostLine>) {
+    setLineas((prev) => prev.map((l) => (l.idLinea === idLinea ? { ...l, ...patch } : l)));
+  }
+
+  /** Edita y guarda: se usa al salir del campo, cuando el dato ya está completo. */
+  function editarLinea(idLinea: string, patch: Partial<CostLine>) {
+    const next = lineas.map((l) => (l.idLinea === idLinea ? { ...l, ...patch } : l));
+    void persistirLineas(next);
+  }
+
+  function asignarLinea(idLinea: string, idUnicoItem: string) {
+    const next = lineas.map((l) => (l.idLinea === idLinea ? { ...l, idUnicoItem } : l));
+    void persistirLineas(next);
+  }
+
+  function borrarLinea(idLinea: string) {
+    const next = lineas.filter((l) => l.idLinea !== idLinea);
+    void persistirLineas(next);
+  }
+
+  function generarPdf() {
+    setPdfError(null);
+    if (itemsConLineas.length === 0) {
+      setPdfError('Asigná al menos un renglón a un ítem del pliego para generar el PDF.');
+      return;
+    }
+    try {
+      downloadCotizacionPdf({ ...tender, lineasCosto: lineas });
+      setPdfListo(true);
+      setTimeout(() => setPdfListo(false), 4000);
+    } catch {
+      setPdfError('No pudimos armar el PDF. Probá de nuevo.');
+    }
   }
 
   const totalOfertaSimulada = tender.items.reduce((acc, it) => {
@@ -229,6 +327,21 @@ export function PliegoDetailPanel({
                 NOA
               </span>
             ) : null}
+
+            {lineasSinAsignar.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setSubTab('cotizacion')}
+                title="Renglones propios que no están en ningún ítem del pliego: no se cobran"
+                className="px-2 py-0.5 rounded-md text-xs font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 border border-rose-300 dark:border-rose-900 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>
+                  {lineasSinAsignar.length} renglón{lineasSinAsignar.length === 1 ? '' : 'es'} sin
+                  asignar
+                </span>
+              </button>
+            ) : null}
           </div>
 
           <a
@@ -338,7 +451,7 @@ export function PliegoDetailPanel({
               : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900'
           }`}
         >
-          1. Variables del Pliego &amp; Cronograma
+          1. Variables &amp; Cronograma
         </button>
         <button
           type="button"
@@ -349,7 +462,7 @@ export function PliegoDetailPanel({
               : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900'
           }`}
         >
-          2. Renglones SIBYS &amp; Cotizador ({tender.items.length}/{tender.cantidadRenglones})
+          2. Renglones &amp; Cotizador ({tender.items.length}/{tender.cantidadRenglones})
         </button>
         <button
           type="button"
@@ -360,7 +473,26 @@ export function PliegoDetailPanel({
               : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900'
           }`}
         >
-          3. Garantías, SIPRO &amp; Documentos ({tender.documentos.length})
+          3. Garantías &amp; Documentos ({tender.documentos.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('cotizacion')}
+          className={`px-3 py-2 text-xs font-semibold rounded-t-lg border-b-2 transition cursor-pointer inline-flex items-center gap-1.5 ${
+            subTab === 'cotizacion'
+              ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400 bg-blue-50/50 dark:bg-blue-950/30'
+              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5" />
+          <span>
+            4. Cotización por ítem ({itemsConLineas.length}/{tender.items.length})
+          </span>
+          {lineasSinAsignar.length > 0 ? (
+            <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums">
+              {lineasSinAsignar.length}
+            </span>
+          ) : null}
         </button>
       </div>
 
@@ -731,6 +863,219 @@ export function PliegoDetailPanel({
             </div>
           </div>
         ) : null}
+
+        {subTab === 'cotizacion' ? (
+          <div className="space-y-3 text-xs">
+            {/* AVISO ROJO: RENGLONES QUE NO ESTÁN EN NINGÚN ÍTEM */}
+            {lineasSinAsignar.length > 0 ? (
+              <div className="p-3.5 rounded-xl border border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-rose-800 dark:text-rose-200">
+                      {lineasSinAsignar.length}{' '}
+                      {lineasSinAsignar.length === 1
+                        ? 'renglón sin asignar'
+                        : 'renglones sin asignar'}{' '}
+                      &middot; {formatARS(totalSinAsignar)}
+                    </p>
+                    <p className="text-rose-700 dark:text-rose-300">
+                      Lo que queda afuera de todo ítem no se cobra: lo pagás vos.
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  {lineasSinAsignar.map((l) => (
+                    <div
+                      key={l.idLinea}
+                      className="flex flex-wrap items-center gap-2 bg-white/80 dark:bg-slate-950/60 rounded-lg px-2 py-1.5 border border-rose-200/80 dark:border-rose-900/60"
+                    >
+                      <span className="font-semibold text-rose-900 dark:text-rose-100 flex-1 min-w-[140px]">
+                        {l.descripcion || '(sin descripción)'}
+                      </span>
+                      <span className="font-mono text-rose-700 dark:text-rose-300">
+                        {formatARS((Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0))}
+                      </span>
+                      <select
+                        value={l.idUnicoItem}
+                        onChange={(e) => asignarLinea(l.idLinea, e.target.value)}
+                        className="px-2 py-1 rounded border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-950 font-semibold text-rose-800 dark:text-rose-200 max-w-[240px]"
+                      >
+                        <option value="">Asignar a un ítem…</option>
+                        {tender.items.map((it) => (
+                          <option key={it.idUnicoItem} value={it.idUnicoItem}>
+                            Ítem #{it.nroItem} &middot; {it.descripcion.slice(0, 40)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>
+                  {lineas.length === 0
+                    ? 'Todavía no cargaste renglones propios. Empezá por "Agregar renglón".'
+                    : 'Todos los renglones están adentro de un ítem del pliego.'}
+                </span>
+              </div>
+            )}
+
+            {/* MIS RENGLONES DE COSTO */}
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                  <FileSpreadsheet className="w-4 h-4 text-blue-600" />
+                  <span>Mis renglones de costo</span>
+                  <span className="font-normal text-slate-500 dark:text-slate-400">
+                    ({lineas.length}) {guardandoLineas ? '· guardando…' : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => agregarLinea('')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Agregar renglón</span>
+                </button>
+              </div>
+
+              {lineas.length === 0 ? (
+                <p className="text-slate-500 dark:text-slate-400 py-1">
+                  Cargá tus horas y materiales como los tenés en tu sistema. Después los repartís
+                  entre los ítems del pliego.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="hidden sm:grid grid-cols-12 gap-1.5 px-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <span className="col-span-4">Descripción</span>
+                    <span className="col-span-2">Tipo</span>
+                    <span className="col-span-1 text-right">Cant.</span>
+                    <span className="col-span-1">Unidad</span>
+                    <span className="col-span-1 text-right">Unitario</span>
+                    <span className="col-span-2 text-right">Subtotal</span>
+                    <span className="col-span-1" />
+                  </div>
+                  {lineas.map((l) => (
+                    <LineaCostoRow
+                      key={l.idLinea}
+                      linea={l}
+                      items={tender.items}
+                      onCambiar={cambiarLinea}
+                      onEditar={editarLinea}
+                      onBorrar={borrarLinea}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {lineasMsg ? (
+                <p className="text-rose-700 dark:text-rose-300">{lineasMsg}</p>
+              ) : null}
+            </div>
+
+            {/* ÍTEMS DEL PLIEGO CON SUS RENGLONES ADENTRO */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-indigo-600" />
+                  <span>Ítems del pliego ({tender.items.length})</span>
+                </h3>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {itemsConLineas.length} de {tender.items.length} con renglones asignados
+                </span>
+              </div>
+
+              {tender.items.length === 0 ? (
+                <div className="p-6 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-800 text-slate-500">
+                  Este proceso no tiene ítems cargados en la pestaña <strong>Items</strong>.
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[620px] overflow-y-auto pr-1">
+                  {tender.items.map((it) => (
+                    <ItemEstructuraCard
+                      key={it.idUnicoItem}
+                      item={it}
+                      lineas={lineas.filter((l) => l.idUnicoItem === it.idUnicoItem)}
+                      onCambiar={cambiarLinea}
+                      onEditar={editarLinea}
+                      onBorrar={borrarLinea}
+                      onAgregar={() => agregarLinea(it.idUnicoItem)}
+                      onMargen={(margenPct) =>
+                        onUpdateItemQuote(tender.nroProceso, it.idUnicoItem, {
+                          costoUnitarioPropio: it.costoUnitarioPropio,
+                          margenPct,
+                        })
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* TOTALES Y PDF */}
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div>
+                  <span className="text-slate-500 dark:text-slate-400 block">Costo de los ítems</span>
+                  <span className="font-mono font-bold">
+                    {formatARS(
+                      itemsConLineas.reduce(
+                        (acc, it) =>
+                          acc +
+                          lineas
+                            .filter((l) => l.idUnicoItem === it.idUnicoItem)
+                            .reduce(
+                              (a, l) => a + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0),
+                              0
+                            ),
+                        0
+                      )
+                    )}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 dark:text-slate-400 block">Sin asignar (no se cobra)</span>
+                  <span
+                    className={`font-mono font-bold ${
+                      totalSinAsignar > 0 ? 'text-rose-600 dark:text-rose-400' : ''
+                    }`}
+                  >
+                    {formatARS(totalSinAsignar)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 dark:text-slate-400 block">Ítems cotizados</span>
+                  <span className="font-mono font-bold">
+                    {itemsConLineas.length} / {tender.items.length}
+                  </span>
+                </div>
+                <div className="flex items-end justify-end">
+                  <button
+                    type="button"
+                    onClick={generarPdf}
+                    title="Una hoja por ítem, con horas y materiales. Sin margen."
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold hover:opacity-90 cursor-pointer"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>PDF por ítem</span>
+                  </button>
+                </div>
+              </div>
+              {pdfError ? (
+                <p className="text-rose-700 dark:text-rose-300">{pdfError}</p>
+              ) : null}
+              {pdfListo ? (
+                <p className="text-emerald-700 dark:text-emerald-400">
+                  PDF generado: una hoja por ítem, con horas y materiales.
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -878,6 +1223,294 @@ function ItemQuoteCard({
           <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 block py-1">
             {formatARS(subtotal)}
           </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Un renglón propio de costo, editable en la lista general. */
+function LineaCostoRow({
+  linea,
+  items,
+  onCambiar,
+  onEditar,
+  onBorrar,
+}: {
+  linea: CostLine;
+  items: TenderItem[];
+  onCambiar: (idLinea: string, patch: Partial<CostLine>) => void;
+  onEditar: (idLinea: string, patch: Partial<CostLine>) => void;
+  onBorrar: (idLinea: string) => void;
+}) {
+  const [descripcion, setDescripcion] = useState(linea.descripcion);
+  const [cantidad, setCantidad] = useState(String(linea.cantidad ?? ''));
+  const [unidad, setUnidad] = useState(linea.unidad);
+  const [costo, setCosto] = useState(String(linea.costoUnitario ?? ''));
+
+  const subtotal = (Number(cantidad) || 0) * (Number(costo) || 0);
+
+  return (
+    <div className="grid grid-cols-12 gap-1.5 items-center bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-1.5 py-1">
+      <div className="col-span-12 sm:col-span-4">
+        <input
+          type="text"
+          value={descripcion}
+          onChange={(e) => {
+            setDescripcion(e.target.value);
+            onCambiar(linea.idLinea, { descripcion: e.target.value });
+          }}
+          onBlur={() => {
+            if (descripcion !== linea.descripcion) onEditar(linea.idLinea, { descripcion });
+          }}
+          placeholder="Ej: Montaje de bandeja, 2 personas"
+          className="w-full px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+        />
+      </div>
+      <div className="col-span-6 sm:col-span-2">
+        <select
+          value={linea.tipo}
+          onChange={(e) => onEditar(linea.idLinea, { tipo: e.target.value as TipoLineaCosto })}
+          className="w-full px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+        >
+          <option value="Mano de obra">Mano de obra</option>
+          <option value="Material">Material</option>
+          <option value="Otro">Otro</option>
+        </select>
+      </div>
+      <div className="col-span-3 sm:col-span-1">
+        <input
+          type="number"
+          value={cantidad}
+          onChange={(e) => {
+            setCantidad(e.target.value);
+            onCambiar(linea.idLinea, { cantidad: Number(e.target.value) || 0 });
+          }}
+          onBlur={() => onEditar(linea.idLinea, { cantidad: Number(cantidad) || 0 })}
+          className="w-full px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-right"
+        />
+      </div>
+      <div className="col-span-3 sm:col-span-1">
+        <input
+          type="text"
+          value={unidad}
+          onChange={(e) => {
+            setUnidad(e.target.value);
+            onCambiar(linea.idLinea, { unidad: e.target.value });
+          }}
+          onBlur={() => onEditar(linea.idLinea, { unidad })}
+          className="w-full px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+        />
+      </div>
+      <div className="col-span-4 sm:col-span-1">
+        <input
+          type="number"
+          value={costo}
+          onChange={(e) => {
+            setCosto(e.target.value);
+            onCambiar(linea.idLinea, { costoUnitario: Number(e.target.value) || 0 });
+          }}
+          onBlur={() => onEditar(linea.idLinea, { costoUnitario: Number(costo) || 0 })}
+          className="w-full px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-right"
+        />
+      </div>
+      <div className="col-span-6 sm:col-span-2 text-right font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+        {formatARS(subtotal)}
+      </div>
+      <div className="col-span-2 sm:col-span-1 flex justify-end">
+        <button
+          type="button"
+          onClick={() => onBorrar(linea.idLinea)}
+          title="Borrar este renglón"
+          className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+      {items.length === 0 ? null : null}
+    </div>
+  );
+}
+
+/** Un ítem del pliego como estructura: adentro van los renglones propios. */
+function ItemEstructuraCard({
+  item,
+  lineas,
+  onCambiar,
+  onEditar,
+  onBorrar,
+  onAgregar,
+  onMargen,
+}: {
+  item: TenderItem;
+  lineas: CostLine[];
+  onCambiar: (idLinea: string, patch: Partial<CostLine>) => void;
+  onEditar: (idLinea: string, patch: Partial<CostLine>) => void;
+  onBorrar: (idLinea: string) => void;
+  onAgregar: () => void;
+  onMargen: (margenPct: number) => Promise<void>;
+}) {
+  const [margen, setMargen] = useState(String(item.margenPct));
+  const [guardandoMargen, setGuardandoMargen] = useState(false);
+
+  const costoManoObra = lineas
+    .filter((l) => l.tipo === 'Mano de obra')
+    .reduce((acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0), 0);
+  const costoMateriales = lineas
+    .filter((l) => l.tipo === 'Material')
+    .reduce((acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0), 0);
+  const costoOtros = lineas
+    .filter((l) => l.tipo === 'Otro')
+    .reduce((acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0), 0);
+  const costoTotal = costoManoObra + costoMateriales + costoOtros;
+  const costoUnitario = item.cantidad > 0 ? costoTotal / item.cantidad : 0;
+  const margenNum = Number(margen) || 0;
+  const precioUnitario = costoUnitario * (1 + margenNum / 100);
+  const subtotalOferta = precioUnitario * item.cantidad;
+  const horas = lineas
+    .filter((l) => l.tipo === 'Mano de obra' && /^(hs?|h|horas?)$/i.test(l.unidad))
+    .reduce((acc, l) => acc + (Number(l.cantidad) || 0), 0);
+
+  async function commitMargen() {
+    if (margenNum === item.margenPct) return;
+    setGuardandoMargen(true);
+    try {
+      await onMargen(margenNum);
+    } finally {
+      setGuardandoMargen(false);
+    }
+  }
+
+  return (
+    <div
+      className={`p-3.5 rounded-xl border bg-slate-50/40 dark:bg-slate-950/40 space-y-2 ${
+        lineas.length > 0
+          ? 'border-indigo-300 dark:border-indigo-800'
+          : 'border-slate-200 dark:border-slate-800'
+      }`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex items-start gap-2 min-w-0">
+          <span className="px-2 py-0.5 rounded bg-slate-900 text-white dark:bg-slate-200 dark:text-slate-900 font-mono font-bold shrink-0">
+            Ítem #{item.nroItem}
+          </span>
+          <span className="font-semibold text-slate-900 dark:text-white leading-snug">
+            {item.descripcion}
+          </span>
+        </div>
+        <div className="text-right font-mono shrink-0">
+          <span className="font-bold text-slate-900 dark:text-white">
+            {item.cantidad.toLocaleString('es-AR')}
+          </span>{' '}
+          <span className="text-slate-500">{item.unidadMedida}</span>
+        </div>
+      </div>
+
+      {lineas.length === 0 ? (
+        <p className="text-rose-600 dark:text-rose-400">Sin renglones: este ítem no se cobra.</p>
+      ) : (
+        <div className="space-y-1">
+          {lineas.map((l) => {
+            const subtotal = (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0);
+            return (
+              <div
+                key={l.idLinea}
+                className="grid grid-cols-12 gap-1.5 items-center bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-1.5 py-1"
+              >
+                <span className="col-span-12 sm:col-span-4 truncate" title={l.descripcion}>
+                  {l.descripcion || '(sin descripción)'}
+                </span>
+                <span className="col-span-4 sm:col-span-2 text-slate-500 dark:text-slate-400">
+                  {l.tipo}
+                </span>
+                <div className="col-span-3 sm:col-span-1">
+                  <input
+                    type="number"
+                    value={String(l.cantidad)}
+                    onChange={(e) => onCambiar(l.idLinea, { cantidad: Number(e.target.value) || 0 })}
+                    onBlur={() => onEditar(l.idLinea, { cantidad: Number(l.cantidad) || 0 })}
+                    className="w-full px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-right"
+                  />
+                </div>
+                <span className="col-span-1 text-slate-500 dark:text-slate-400">{l.unidad}</span>
+                <div className="col-span-4 sm:col-span-1">
+                  <input
+                    type="number"
+                    value={String(l.costoUnitario)}
+                    onChange={(e) =>
+                      onCambiar(l.idLinea, { costoUnitario: Number(e.target.value) || 0 })
+                    }
+                    onBlur={() => onEditar(l.idLinea, { costoUnitario: Number(l.costoUnitario) || 0 })}
+                    className="w-full px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-right"
+                  />
+                </div>
+                <span className="col-span-6 sm:col-span-2 text-right font-mono font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                  {formatARS(subtotal)}
+                </span>
+                <div className="col-span-2 sm:col-span-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onBorrar(l.idLinea)}
+                    title="Quitar este renglón del ítem"
+                    className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-end justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={onAgregar}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-900 font-medium cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Agregar renglón a este ítem</span>
+        </button>
+
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="text-right">
+            <span className="text-slate-500 dark:text-slate-400 block">Mano de obra</span>
+            <span className="font-mono">
+              {horas > 0 ? `${horas.toLocaleString('es-AR')} hs · ` : ''}
+              {formatARS(costoManoObra)}
+            </span>
+          </div>
+          <div className="text-right">
+            <span className="text-slate-500 dark:text-slate-400 block">Materiales</span>
+            <span className="font-mono">{formatARS(costoMateriales + costoOtros)}</span>
+          </div>
+          <div className="text-right">
+            <span className="text-slate-500 dark:text-slate-400 block">Costo del ítem</span>
+            <span className="font-mono font-bold">{formatARS(costoTotal)}</span>
+          </div>
+          <label className="block">
+            <span className="text-slate-500 dark:text-slate-400 block">Margen (%)</span>
+            <input
+              type="number"
+              value={margen}
+              onChange={(e) => setMargen(e.target.value)}
+              onBlur={commitMargen}
+              className="w-16 px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-right"
+            />
+          </label>
+          <div className="text-right">
+            <span className="text-slate-500 dark:text-slate-400 block">
+              Unitario a ofertar {guardandoMargen ? '(guardando...)' : ''}
+            </span>
+            <span className="font-mono font-semibold">{formatARS(precioUnitario)}</span>
+          </div>
+          <div className="text-right">
+            <span className="text-slate-500 dark:text-slate-400 block">Subtotal</span>
+            <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+              {formatARS(subtotalOferta)}
+            </span>
+          </div>
         </div>
       </div>
     </div>
