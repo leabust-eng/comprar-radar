@@ -2,8 +2,8 @@ import type { CostLine, TenderItem, TenderProcess } from '@/types/comprar';
 
 /**
  * PDF de cotización por ítem, sin dependencias externas.
- * Una hoja por ítem del pliego, con sus renglones de costo (mano de obra y materiales).
- * El margen y el precio de venta no se imprimen.
+ * Una hoja por ítem del pliego, en pesos por unidad del pliego: reparte el precio
+ * de oferta entre los renglones (horas y materiales) sin imprimir el margen.
  */
 
 const PAGE_W = 595.28;
@@ -34,7 +34,6 @@ const HELVETICA_WIDTHS: Record<string, number> = {
 function charWidth(ch: string): number {
   const direct = HELVETICA_WIDTHS[ch];
   if (direct !== undefined) return direct;
-  // Acentos y ñ: mismo ancho que la letra base.
   const base = ch
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -65,11 +64,18 @@ function wrapText(text: string, size: number, bold: boolean, maxWidth: number): 
   return lineas.length > 0 ? lineas : [''];
 }
 
+function miles(entero: number): string {
+  return String(Math.abs(entero)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+/** Pesos con centavos: $ 1.234.567,89 */
 function pesos(valor: number): string {
-  const redondeado = Math.round(Number.isFinite(valor) ? valor : 0);
-  const negativo = redondeado < 0;
-  const digitos = String(Math.abs(redondeado)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${negativo ? '-' : ''}$ ${digitos}`;
+  const centavos = Math.round((Number.isFinite(valor) ? valor : 0) * 100);
+  const signo = centavos < 0 ? '-' : '';
+  const abs = Math.abs(centavos);
+  const entero = Math.floor(abs / 100);
+  const dec = String(abs % 100).padStart(2, '0');
+  return `${signo}$ ${miles(entero)},${dec}`;
 }
 
 function numero(valor: number, decimales = 2): string {
@@ -106,41 +112,72 @@ function escaparPdf(texto: string): string {
 interface LineaResuelta {
   descripcion: string;
   tipo: string;
-  cantidad: number;
+  /** Cantidad que entra en UNA unidad del ítem del pliego. */
+  cantidadUnitaria: number;
   unidad: string;
-  costoUnitario: number;
-  subtotal: number;
+  /** Precio unitario de oferta del renglón (con el margen ya repartido). */
+  precioUnitario: number;
+  /** Importe que aporta a una unidad del ítem. */
+  importe: number;
 }
 
-function lineasDelItem(lineas: CostLine[], item: TenderItem): LineaResuelta[] {
-  return lineas
-    .filter((l) => l.idUnicoItem === item.idUnicoItem)
-    .map((l) => ({
+function centavos(valor: number): number {
+  return Math.round((Number.isFinite(valor) ? valor : 0) * 100);
+}
+
+/**
+ * Reparte el precio de oferta del ítem entre sus renglones.
+ * El margen va adentro de cada precio y no se imprime.
+ * La suma de los importes da exacto el precio unitario de oferta.
+ */
+function repartirItem(lineas: CostLine[], item: TenderItem): {
+  lineas: LineaResuelta[];
+  precioUnitario: number;
+  totalItem: number;
+  horasUnitarias: number;
+} {
+  const cantidadItem = Number(item.cantidad) > 0 ? Number(item.cantidad) : 1;
+  const factor = 1 + (Number(item.margenPct) || 0) / 100;
+
+  const resueltas = lineas.map((l) => {
+    const cant = Number(l.cantidad) || 0;
+    const costoUnit = Number(l.costoUnitario) || 0;
+    const cantidadUnitaria = cant / cantidadItem;
+    const precioUnitario = centavos(costoUnit * factor) / 100;
+    return {
       descripcion: limpiar(l.descripcion),
       tipo: limpiar(l.tipo),
-      cantidad: Number(l.cantidad) || 0,
+      cantidadUnitaria,
       unidad: limpiar(l.unidad || 'un'),
-      costoUnitario: Number(l.costoUnitario) || 0,
-      subtotal: (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0),
-    }));
-}
+      precioUnitario,
+      importe: centavos(precioUnitario * cantidadUnitaria) / 100,
+    };
+  });
 
-function totales(lineas: LineaResuelta[]) {
-  let manoDeObra = 0;
-  let materiales = 0;
-  let otros = 0;
-  let horas = 0;
-  for (const l of lineas) {
-    if (l.tipo === 'Mano de obra') {
-      manoDeObra += l.subtotal;
-      if (/^(hs?|h|horas?)$/i.test(l.unidad)) horas += l.cantidad;
-    } else if (l.tipo === 'Material') {
-      materiales += l.subtotal;
-    } else {
-      otros += l.subtotal;
-    }
+  const costoTotal = lineas.reduce(
+    (acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0),
+    0
+  );
+  const precioUnitarioObjetivo = centavos((costoTotal / cantidadItem) * factor) / 100;
+  const sumaImportes = centavos(
+    resueltas.reduce((acc, l) => acc + l.importe, 0)
+  ) / 100;
+  const diferencia = centavos(precioUnitarioObjetivo) - centavos(sumaImportes);
+  if (resueltas.length > 0 && diferencia !== 0) {
+    const ultima = resueltas[resueltas.length - 1];
+    ultima.importe = centavos(ultima.importe) / 100 + diferencia / 100;
   }
-  return { manoDeObra, materiales, otros, horas, total: manoDeObra + materiales + otros };
+
+  const horasUnitarias = lineas
+    .filter((l) => l.tipo === 'Mano de obra' && /^(hs?|h|horas?)$/i.test(l.unidad))
+    .reduce((acc, l) => acc + (Number(l.cantidad) || 0), 0) / cantidadItem;
+
+  return {
+    lineas: resueltas,
+    precioUnitario: precioUnitarioObjetivo,
+    totalItem: centavos(precioUnitarioObjetivo * cantidadItem) / 100,
+    horasUnitarias,
+  };
 }
 
 function fechaLarga(): string {
@@ -153,7 +190,7 @@ function fechaLarga(): string {
 
 function dibujarEncabezado(tender: TenderProcess, ops: Op[]): number {
   let y = PAGE_H - MARGIN;
-  ops.push({ kind: 'text', x: MARGIN, y, size: 8, bold: true, text: limpiar('COTIZACIÓN POR ÍTEM DEL PLIEGO'), gray: 0.45 });
+  ops.push({ kind: 'text', x: MARGIN, y, size: 8, bold: true, text: limpiar('ANÁLISIS DE PRECIOS POR ÍTEM'), gray: 0.45 });
   const marca = limpiar('COMPR.AR');
   ops.push({ kind: 'text', x: PAGE_W - MARGIN - textWidth(marca, 8, true), y, size: 8, bold: true, text: marca, gray: 0.45 });
   y -= 18;
@@ -191,35 +228,52 @@ function dibujarCabeceraTabla(y: number, ops: Op[]): number {
   ops.push({ kind: 'rect', x: MARGIN, y: y - 4, w: CONTENT_W, h: 16, gray: 0.9 });
   const fila = y;
   ops.push({ kind: 'text', x: MARGIN + 6, y: fila, size: 7.5, bold: true, text: limpiar('Renglón'), gray: 0.2 });
-  ops.push({ kind: 'text', x: 262, y: fila, size: 7.5, bold: true, text: limpiar('Tipo'), gray: 0.2 });
-  const cant = limpiar('Cant.');
+  ops.push({ kind: 'text', x: 252, y: fila, size: 7.5, bold: true, text: limpiar('Tipo'), gray: 0.2 });
+  const cant = limpiar('Cant. x un.');
   ops.push({ kind: 'text', x: 352 - textWidth(cant, 7.5, true), y: fila, size: 7.5, bold: true, text: cant, gray: 0.2 });
   ops.push({ kind: 'text', x: 358, y: fila, size: 7.5, bold: true, text: limpiar('Unidad'), gray: 0.2 });
-  const unit = limpiar('Unitario');
-  ops.push({ kind: 'text', x: 448 - textWidth(unit, 7.5, true), y: fila, size: 7.5, bold: true, text: unit, gray: 0.2 });
-  const sub = limpiar('Subtotal');
-  ops.push({ kind: 'text', x: 549 - textWidth(sub, 7.5, true), y: fila, size: 7.5, bold: true, text: sub, gray: 0.2 });
+  const unit = limpiar('P. unit.');
+  ops.push({ kind: 'text', x: 470 - textWidth(unit, 7.5, true), y: fila, size: 7.5, bold: true, text: unit, gray: 0.2 });
+  const imp = limpiar('Importe');
+  ops.push({ kind: 'text', x: 549 - textWidth(imp, 7.5, true), y: fila, size: 7.5, bold: true, text: imp, gray: 0.2 });
   return y - 18;
 }
 
-function dibujarTotales(y: number, lineas: LineaResuelta[], ops: Op[]): number {
-  const t = totales(lineas);
+function dibujarTotales(
+  y: number,
+  lineas: LineaResuelta[],
+  precioUnitario: number,
+  totalItem: number,
+  cantidadItem: number,
+  horasUnitarias: number,
+  ops: Op[]
+): number {
+  let manoDeObra = 0;
+  let materiales = 0;
+  let otros = 0;
+  for (const l of lineas) {
+    if (l.tipo === 'Mano de obra') manoDeObra += l.importe;
+    else if (l.tipo === 'Material') materiales += l.importe;
+    else otros += l.importe;
+  }
+
   ops.push({ kind: 'line', x1: MARGIN, y1: y + 8, x2: PAGE_W - MARGIN, y2: y + 8, width: 0.8, gray: 0.7 });
   y -= 4;
+
   const filas: { label: string; valor: number; bold?: boolean }[] = [
     {
-      label: t.horas > 0 ? `Mano de obra (${numero(t.horas)} hs)` : 'Mano de obra',
-      valor: t.manoDeObra,
+      label: horasUnitarias > 0 ? `Mano de obra (${numero(horasUnitarias)} hs)` : 'Mano de obra',
+      valor: manoDeObra,
     },
-    { label: 'Materiales', valor: t.materiales },
+    { label: 'Materiales', valor: materiales },
   ];
-  if (t.otros > 0) filas.push({ label: 'Otros', valor: t.otros });
-  filas.push({ label: 'Total del ítem', valor: t.total, bold: true });
+  if (otros > 0) filas.push({ label: 'Otros', valor: otros });
+  filas.push({ label: 'Precio unitario de oferta', valor: precioUnitario, bold: true });
 
   for (const fila of filas) {
     const bold = Boolean(fila.bold);
-    // Un rubro en cero no se imprime, salvo que sea el total.
-    if (!bold && fila.valor === 0) continue;
+    // Un rubro en cero no se imprime, salvo que sea el precio unitario.
+    if (!bold && Math.round(fila.valor * 100) === 0) continue;
     ops.push({ kind: 'text', x: MARGIN + 6, y, size: bold ? 9.5 : 9, bold, text: limpiar(fila.label) });
     const valor = pesos(fila.valor);
     ops.push({
@@ -232,7 +286,12 @@ function dibujarTotales(y: number, lineas: LineaResuelta[], ops: Op[]): number {
     });
     y -= bold ? 16 : 13;
   }
-  return y;
+
+  const detalle = limpiar(
+    `Cantidad del pliego: ${numero(cantidadItem)} · Total del ítem: ${pesos(totalItem)}`
+  );
+  ops.push({ kind: 'text', x: MARGIN + 6, y: y - 2, size: 8, bold: false, text: detalle, gray: 0.4 });
+  return y - 14;
 }
 
 function construirPaginas(tender: TenderProcess): Op[][] {
@@ -241,7 +300,13 @@ function construirPaginas(tender: TenderProcess): Op[][] {
   const paginas: Op[][] = [];
 
   for (const item of items) {
-    const lineasItem = lineasDelItem(lineas, item);
+    const lineasItem = lineas.filter((l) => l.idUnicoItem === item.idUnicoItem);
+    const { lineas: resueltas, precioUnitario, totalItem, horasUnitarias } = repartirItem(
+      lineasItem,
+      item
+    );
+    const cantidadItem = Number(item.cantidad) > 0 ? Number(item.cantidad) : 1;
+
     let ops: Op[] = [];
     let y = dibujarEncabezado(tender, ops);
 
@@ -249,7 +314,7 @@ function construirPaginas(tender: TenderProcess): Op[][] {
     let indice = 0;
     let primera = true;
 
-    while (primera || indice < lineasItem.length) {
+    while (primera || indice < resueltas.length) {
       primera = false;
       const titulo = continuacion
         ? `Ítem N° ${item.nroItem} (continuación)`
@@ -261,42 +326,43 @@ function construirPaginas(tender: TenderProcess): Op[][] {
           ops.push({ kind: 'text', x: MARGIN, y, size: 9, bold: false, text: linea, gray: 0.2 });
           y -= 11;
         }
-        const unidad = limpiar(`Unidad de medida: ${item.unidadMedida} · Cantidad del pliego: ${numero(item.cantidad)}`);
+        const unidad = limpiar(
+          `Unidad de medida: ${item.unidadMedida} · Cantidad del pliego: ${numero(cantidadItem)} · Precios por unidad`
+        );
         ops.push({ kind: 'text', x: MARGIN, y, size: 9, bold: false, text: unidad, gray: 0.4 });
         y -= 16;
       }
       y = dibujarCabeceraTabla(y, ops);
 
       let dibujadasEnEstaHoja = 0;
-      while (indice < lineasItem.length) {
-        const l = lineasItem[indice];
-        const lineasDesc = wrapText(l.descripcion, 8, false, 205);
+      while (indice < resueltas.length) {
+        const l = resueltas[indice];
+        const lineasDesc = wrapText(l.descripcion, 8, false, 195);
         const alto = Math.max(1, lineasDesc.length) * 10.5 + 4;
-        // Si ya entró al menos un renglón, corta y sigue en otra hoja.
-        // Si no entró ninguno, lo dibuja igual para no quedar en loop.
         if (dibujadasEnEstaHoja > 0 && y - alto < 150) break;
+
         let yTexto = y;
         for (const dl of lineasDesc) {
           ops.push({ kind: 'text', x: MARGIN + 6, y: yTexto, size: 8, bold: false, text: dl });
           yTexto -= 10.5;
         }
-        ops.push({ kind: 'text', x: 262, y, size: 8, bold: false, text: l.tipo, gray: 0.3 });
-        const cant = numero(l.cantidad);
+        ops.push({ kind: 'text', x: 252, y, size: 8, bold: false, text: l.tipo, gray: 0.3 });
+        const cant = numero(l.cantidadUnitaria, 3);
         ops.push({ kind: 'text', x: 352 - textWidth(cant, 8, false), y, size: 8, bold: false, text: cant });
         ops.push({ kind: 'text', x: 358, y, size: 8, bold: false, text: l.unidad, gray: 0.3 });
-        const unitario = pesos(l.costoUnitario);
-        ops.push({ kind: 'text', x: 448 - textWidth(unitario, 8, false), y, size: 8, bold: false, text: unitario });
-        const subtotal = pesos(l.subtotal);
-        ops.push({ kind: 'text', x: 549 - textWidth(subtotal, 8, false), y, size: 8, bold: false, text: subtotal });
+        const unitario = pesos(l.precioUnitario);
+        ops.push({ kind: 'text', x: 470 - textWidth(unitario, 8, false), y, size: 8, bold: false, text: unitario });
+        const importe = pesos(l.importe);
+        ops.push({ kind: 'text', x: 549 - textWidth(importe, 8, false), y, size: 8, bold: false, text: importe });
         y -= alto;
         ops.push({ kind: 'line', x1: MARGIN, y1: y + 6, x2: PAGE_W - MARGIN, y2: y + 6, width: 0.4, gray: 0.88 });
         indice += 1;
         dibujadasEnEstaHoja += 1;
       }
 
-      const quedan = indice < lineasItem.length;
+      const quedan = indice < resueltas.length;
       if (!quedan) {
-        dibujarTotales(y, lineasItem, ops);
+        dibujarTotales(y, resueltas, precioUnitario, totalItem, cantidadItem, horasUnitarias, ops);
       }
       paginas.push(ops);
       if (quedan) {
@@ -336,7 +402,6 @@ export function buildCotizacionPdf(tender: TenderProcess): Uint8Array {
   const paginas = construirPaginas(tender);
   if (paginas.length === 0) throw new Error('No hay ítems con renglones asignados');
 
-  const objetos: string[] = [];
   const offsets: number[] = [];
   let cursor = 0;
   const partes: string[] = [];
@@ -354,7 +419,6 @@ export function buildCotizacionPdf(tender: TenderProcess): Uint8Array {
   empujar('%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n');
 
   const totalPaginas = paginas.length;
-  // 1 catálogo, 2 pages, después por página: page + content, y al final las fuentes
   const pageObjNums: number[] = [];
   const contentObjNums: number[] = [];
   for (let i = 0; i < totalPaginas; i++) {
