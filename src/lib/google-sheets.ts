@@ -1239,6 +1239,24 @@ export async function saveCotizacionLineas(
   }
 
   const values = [LINEAS_HEADERS, ...filas];
+
+  // Limpiar el cuerpo antes de escribir: si se borraron renglones, las filas
+  // viejas tienen que desaparecer de la planilla, no quedar abajo.
+  const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    sheetId
+  )}/values/${encodeURIComponent(`${tab}!A2:I`)}:clear`;
+  const clearRes = await fetch(clearUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({}),
+  });
+  if (!clearRes.ok) {
+    throw new Error(`No se pudo limpiar ${tab} antes de guardar (${clearRes.status})`);
+  }
+
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     sheetId
   )}/values/${encodeURIComponent(
