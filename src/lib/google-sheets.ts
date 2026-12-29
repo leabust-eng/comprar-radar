@@ -72,6 +72,7 @@ const OFERTAS_HEADERS = [
   'etiqueta',
   'margen_pct',
   'actualizado_at',
+  'marca',
 ];
 
 const memoryOfertasOverlay = new Map<string, OfertaAlternativa[]>();
@@ -665,6 +666,7 @@ function parseOfertasFromObjects(objs: Record<string, string>[]): OfertaAlternat
       idUnicoItem,
       etiqueta: pickField(r, ['etiqueta', 'nombre'], `Alternativa ${idOferta}`),
       margenPct: parseLocalizedNumber(pickField(r, ['margenpct', 'margen'], '22')),
+      marca: pickField(r, ['marca', 'proveedor']),
     });
   }
   return out;
@@ -1361,6 +1363,7 @@ export async function saveOfertasAlternativas(
       idUnicoItem: String(o.idUnicoItem).trim(),
       etiqueta: String(o.etiqueta || '').trim() || `Alternativa ${o.idOferta}`,
       margenPct: Number(o.margenPct) || 0,
+      marca: String(o.marca || '').trim(),
     }));
 
   // Overlay: se reemplazan las de este proceso
@@ -1407,18 +1410,27 @@ export async function saveOfertasAlternativas(
       String(row[3] ?? ''),
       String(row[4] ?? ''),
       String(row[5] ?? ''),
+      String(row[6] ?? ''),
     ]);
   }
 
   for (const o of limpias) {
-    filas.push([proceso, o.idUnicoItem, o.idOferta, o.etiqueta, o.margenPct, ahoraIso]);
+    filas.push([
+      proceso,
+      o.idUnicoItem,
+      o.idOferta,
+      o.etiqueta,
+      o.margenPct,
+      ahoraIso,
+      o.marca || '',
+    ]);
   }
 
   const values = [OFERTAS_HEADERS, ...filas];
 
   const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     sheetId
-  )}/values/${encodeURIComponent(`${tab}!A2:F`)}:clear`;
+  )}/values/${encodeURIComponent(`${tab}!A2:G`)}:clear`;
   const clearRes = await fetch(clearUrl, {
     method: 'POST',
     headers: {
@@ -1434,7 +1446,7 @@ export async function saveOfertasAlternativas(
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     sheetId
   )}/values/${encodeURIComponent(
-    `${tab}!A1:F${Math.max(values.length, 1)}`
+    `${tab}!A1:G${Math.max(values.length, 1)}`
   )}?valueInputOption=USER_ENTERED`;
   const res = await fetch(url, {
     method: 'PUT',
