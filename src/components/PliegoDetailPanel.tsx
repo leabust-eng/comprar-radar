@@ -62,8 +62,16 @@ const PIPELINE_OPTIONS: Exclude<EstadoInterno, ''>[] = [
   'Descartada',
 ];
 
+/** Importes siempre con dos decimales: coma decimal y punto de miles. */
 function formatARS(value: number): string {
-  return '$ ' + Math.round(value).toLocaleString('es-AR');
+  const n = Number.isFinite(value) ? value : 0;
+  return (
+    '$ ' +
+    n.toLocaleString('es-AR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })
+  );
 }
 
 export function PliegoDetailPanel({
