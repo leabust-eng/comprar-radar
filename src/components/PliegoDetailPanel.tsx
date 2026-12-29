@@ -1616,12 +1616,30 @@ function ItemEstructuraCard({
                 key={l.idLinea}
                 className="grid grid-cols-12 gap-1.5 items-center bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-1.5 py-1"
               >
-                <span className="col-span-12 sm:col-span-4 truncate" title={l.descripcion}>
-                  {l.descripcion || '(sin descripción)'}
-                </span>
-                <span className="col-span-4 sm:col-span-2 text-slate-500 dark:text-slate-400">
-                  {l.tipo}
-                </span>
+                <div className="col-span-12 sm:col-span-4">
+                  <input
+                    type="text"
+                    value={l.descripcion}
+                    placeholder="Describí el renglón"
+                    title="Se edita acá mismo y en la lista de arriba"
+                    onChange={(e) => onCambiar(l.idLinea, { descripcion: e.target.value })}
+                    onBlur={() => onEditar(l.idLinea, { descripcion: l.descripcion })}
+                    className="w-full px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
+                <div className="col-span-4 sm:col-span-2">
+                  <select
+                    value={l.tipo}
+                    onChange={(e) =>
+                      onEditar(l.idLinea, { tipo: e.target.value as TipoLineaCosto })
+                    }
+                    className="w-full px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    <option value="Mano de obra">Mano de obra</option>
+                    <option value="Material">Material</option>
+                    <option value="Otro">Otro</option>
+                  </select>
+                </div>
                 <div className="col-span-3 sm:col-span-1">
                   <input
                     type="number"
@@ -1632,7 +1650,16 @@ function ItemEstructuraCard({
                     className="w-full px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-right"
                   />
                 </div>
-                <span className="col-span-1 text-slate-500 dark:text-slate-400">{l.unidad}</span>
+                <div className="col-span-3 sm:col-span-1">
+                  <input
+                    type="text"
+                    value={l.unidad}
+                    placeholder="un"
+                    onChange={(e) => onCambiar(l.idLinea, { unidad: e.target.value })}
+                    onBlur={() => onEditar(l.idLinea, { unidad: l.unidad })}
+                    className="w-full px-1 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </div>
                 <div className="col-span-4 sm:col-span-1">
                   <input
                     type="number"
