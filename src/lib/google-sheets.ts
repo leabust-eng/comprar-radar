@@ -11,12 +11,14 @@ import {
 } from '@/lib/sibys-parser';
 import { esProvinciaNoa, normalizarProvincia, parseFlagSiNo } from '@/lib/provincia';
 import type {
+  CostLine,
   DashboardDataset,
   EstadoInterno,
   SeleccionExport,
   TenderCircularOrDoc,
   TenderItem,
   TenderProcess,
+  TipoLineaCosto,
 } from '@/types/comprar';
 
 export const LICITACIONES_CACHE_TAG = 'licitaciones';
@@ -44,6 +46,37 @@ const SELECCION_TAB_DEFAULT = 'Seleccion_Export';
 const SELECCION_HEADERS = ['tipo', 'clave', 'marcado', 'actualizado_at'];
 
 export type SeleccionTipo = 'licitacion' | 'item';
+
+/** Pestaña con los renglones propios de costo, repartidos entre los ítems del pliego. */
+const LINEAS_TAB_DEFAULT = 'Cotizacion_Lineas';
+const LINEAS_HEADERS = [
+  'nro_proceso',
+  'id_linea',
+  'descripcion',
+  'tipo',
+  'unidad',
+  'cantidad',
+  'costo_unitario',
+  'id_unico_item',
+  'actualizado_at',
+];
+
+// Overlay en memoria de los renglones de costo (modo lectura pública / demo)
+const memoryLineasOverlay = new Map<string, CostLine[]>();
+
+function lineasTabName(): string {
+  return process.env.SHEET_TAB_LINEAS || LINEAS_TAB_DEFAULT;
+}
+
+function normalizarTipoLinea(raw: string): TipoLineaCosto {
+  const valor = String(raw || '')
+    .trim()
+    .toLowerCase();
+  if (valor.startsWith('mano') || valor === 'mo' || valor === 'horas') return 'Mano de obra';
+  if (valor.startsWith('material') || valor === 'mat') return 'Material';
+  if (!valor) return 'Material';
+  return 'Otro';
+}
 
 function seleccionTabName(): string {
   return process.env.SHEET_TAB_SELECCION || SELECCION_TAB_DEFAULT;
@@ -268,7 +301,8 @@ function mapRawToProcesses(
   rawItems: RawSheetItemRow[],
   gestionMap: Map<string, { estadoInterno: EstadoInterno; responsable: string; notasEquipo: string }>,
   quoteMap: Map<string, { costoUnitarioPropio: number; margenPct: number; marcaProveedorOferta?: string }>,
-  circularesMap: Map<string, TenderCircularOrDoc[]>
+  circularesMap: Map<string, TenderCircularOrDoc[]>,
+  lineasMap: Map<string, CostLine[]> = new Map()
 ): TenderProcess[] {
   // Agrupar ítems por N° proceso en O(N)
   const itemsByProcess = new Map<string, RawSheetItemRow[]>();
@@ -484,6 +518,7 @@ function mapRawToProcesses(
 
       items: mappedItems,
       documentos: docs,
+      lineasCosto: lineasMap.get(proc.nroProceso) ?? [],
     };
   });
 
@@ -573,6 +608,30 @@ function parseItemRowsFromObjects(objs: Record<string, string>[]): RawSheetItemR
 }
 
 /**
+ * Renglones propios de costo tal como vienen de la pestaña Cotizacion_Lineas.
+ */
+function parseLineaRowsFromObjects(objs: Record<string, string>[]): CostLine[] {
+  const out: CostLine[] = [];
+  for (const r of objs) {
+    const nroProceso = pickField(r, ['nroproceso', 'nproceso', 'proceso']);
+    const descripcion = pickField(r, ['descripcion', 'detalle', 'concepto']);
+    if (!nroProceso || !descripcion) continue;
+    const idLinea = pickField(r, ['idlinea', 'id']);
+    out.push({
+      idLinea: idLinea || `${nroProceso}-L${out.length + 1}`,
+      nroProceso,
+      descripcion,
+      tipo: normalizarTipoLinea(pickField(r, ['tipo'], 'Material')),
+      unidad: pickField(r, ['unidad'], 'un'),
+      cantidad: parseLocalizedNumber(pickField(r, ['cantidad'], '0')),
+      costoUnitario: parseLocalizedNumber(pickField(r, ['costounitario'], '0')),
+      idUnicoItem: pickField(r, ['idunicoitem', 'iditem', 'renglonasignado']),
+    });
+  }
+  return out;
+}
+
+/**
  * Estado de "no se pudo leer la planilla": sin datos de ejemplo.
  * El panel muestra un aviso neutro con botón para reintentar.
  */
@@ -605,6 +664,7 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
   const tabCirculares = process.env.SHEET_TAB_CIRCULARES || 'Anexos_y_Circulares';
   const tabGestion = process.env.SHEET_TAB_GESTION || 'Gestion_Interna';
   const tabCotizaciones = process.env.SHEET_TAB_COTIZACIONES || 'Cotizacion_Items';
+  const tabLineas = lineasTabName();
 
   const warnings: string[] = [];
 
@@ -620,13 +680,21 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
         'https://www.googleapis.com/auth/spreadsheets',
       ]);
 
-      const [licMatrix, itemsMatrix, circMatrix, gestMatrix, cotMatrix, seleccionExport] =
-        await Promise.all([
+      const [
+        licMatrix,
+        itemsMatrix,
+        circMatrix,
+        gestMatrix,
+        cotMatrix,
+        lineasMatrix,
+        seleccionExport,
+      ] = await Promise.all([
           fetchTabViaRestApi(sheetId, tabLicitaciones, token),
           fetchTabViaRestApi(sheetId, tabItems, token),
           fetchTabViaRestApi(sheetId, tabCirculares, token),
           fetchTabViaRestApi(sheetId, tabGestion, token),
           fetchTabViaRestApi(sheetId, tabCotizaciones, token),
+          fetchTabViaRestApi(sheetId, tabLineas, token),
           readSeleccionTab(sheetId, token),
         ]);
 
@@ -679,7 +747,17 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
         circMap.set(procId, list);
       }
 
-      const tenders = mapRawToProcesses(rawProcs, rawItems, gestionMap, quoteMap, circMap);
+      const lineasMap = new Map<string, CostLine[]>();
+      for (const linea of parseLineaRowsFromObjects(matrixToObjects(lineasMatrix))) {
+        const list = lineasMap.get(linea.nroProceso) ?? [];
+        list.push(linea);
+        lineasMap.set(linea.nroProceso, list);
+      }
+      for (const [proceso, lineas] of memoryLineasOverlay) {
+        if (!lineasMap.has(proceso)) lineasMap.set(proceso, lineas);
+      }
+
+      const tenders = mapRawToProcesses(rawProcs, rawItems, gestionMap, quoteMap, circMap, lineasMap);
       metric('sheets.sync', 1, { mode: 'service_account', outcome: 'success' });
       metric('sheets.sync.duration_ms', performance.now() - startedAt, { mode: 'service_account' });
       metric('sheets.tenders_count', tenders.length);
@@ -706,7 +784,16 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
 
     const rawProcs = parseProcessRowsFromObjects(matrixToObjects(licMatrix));
     const rawItems = parseItemRowsFromObjects(matrixToObjects(itemsMatrix));
-    const tenders = mapRawToProcesses(rawProcs, rawItems, new Map(), new Map(), new Map());
+    const lineasMap = new Map<string, CostLine[]>();
+    for (const [proceso, lineas] of memoryLineasOverlay) lineasMap.set(proceso, lineas);
+    const tenders = mapRawToProcesses(
+      rawProcs,
+      rawItems,
+      new Map(),
+      new Map(),
+      new Map(),
+      lineasMap
+    );
 
     metric('sheets.sync', 1, { mode: 'public_csv', outcome: 'success' });
     metric('sheets.sync.duration_ms', performance.now() - startedAt, { mode: 'public_csv' });
@@ -1068,6 +1155,105 @@ export async function saveSeleccionExport(
   });
   if (!res.ok) {
     throw new Error(`No se pudo guardar la selección en ${tab} (${res.status})`);
+  }
+
+  return { persistedToSheet: true };
+}
+
+/**
+ * Guarda los renglones propios de costo de un proceso en la pestaña Cotizacion_Lineas.
+ * Reescribe la pestaña completa: es chica y así no quedan filas huérfanas.
+ */
+export async function saveCotizacionLineas(
+  nroProceso: string,
+  lineas: CostLine[]
+): Promise<{ persistedToSheet: boolean }> {
+  const proceso = String(nroProceso || '').trim();
+  if (!proceso) throw new Error('Falta nroProceso');
+
+  const limpias: CostLine[] = lineas
+    .filter((l) => String(l.descripcion || '').trim() !== '')
+    .map((l, idx) => ({
+      idLinea: String(l.idLinea || '').trim() || `${proceso}-L${idx + 1}`,
+      nroProceso: proceso,
+      descripcion: String(l.descripcion || '').trim(),
+      tipo: normalizarTipoLinea(l.tipo),
+      unidad: String(l.unidad || 'un').trim() || 'un',
+      cantidad: Number(l.cantidad) || 0,
+      costoUnitario: Number(l.costoUnitario) || 0,
+      idUnicoItem: String(l.idUnicoItem || '').trim(),
+    }));
+
+  memoryLineasOverlay.set(proceso, limpias);
+
+  const sheetId = (process.env.GOOGLE_SHEETS_ID || DEFAULT_SHEET_ID).trim();
+  const saEmail = (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
+  const saKey = (process.env.GOOGLE_PRIVATE_KEY || '').trim();
+
+  if (!sheetId || !saEmail || !saKey) {
+    return { persistedToSheet: false };
+  }
+
+  const token = await getServiceAccountAccessToken(saEmail, saKey, [
+    'https://www.googleapis.com/auth/spreadsheets',
+  ]);
+
+  const tab = lineasTabName();
+  await ensureSheetTab(sheetId, tab, token);
+
+  const existing = await fetchTabViaRestApi(sheetId, tab, token);
+  const filas: string[][] = [];
+  const ahoraIso = new Date().toISOString();
+
+  for (let i = 1; i < existing.length; i++) {
+    const row = existing[i] ?? [];
+    const proc = String(row[0] ?? '').trim();
+    const desc = String(row[2] ?? '').trim();
+    if (!proc || !desc) continue;
+    if (proc === proceso) continue; // se reemplaza por lo que manda el panel
+    filas.push([
+      proc,
+      String(row[1] ?? ''),
+      desc,
+      String(row[3] ?? ''),
+      String(row[4] ?? ''),
+      String(row[5] ?? ''),
+      String(row[6] ?? ''),
+      String(row[7] ?? ''),
+      String(row[8] ?? ''),
+    ]);
+  }
+
+  for (const l of limpias) {
+    filas.push([
+      l.nroProceso,
+      l.idLinea,
+      l.descripcion,
+      l.tipo,
+      l.unidad,
+      String(l.cantidad),
+      String(l.costoUnitario),
+      l.idUnicoItem,
+      ahoraIso,
+    ]);
+  }
+
+  const values = [LINEAS_HEADERS, ...filas];
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    sheetId
+  )}/values/${encodeURIComponent(
+    `${tab}!A1:I${Math.max(values.length, 1)}`
+  )}?valueInputOption=USER_ENTERED`;
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ values }),
+  });
+  if (!res.ok) {
+    throw new Error(`No se pudo guardar los renglones en ${tab} (${res.status})`);
   }
 
   return { persistedToSheet: true };
