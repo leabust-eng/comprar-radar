@@ -30,6 +30,7 @@ import type {
   TipoLineaCosto,
 } from '@/types/comprar';
 import { buildItemsExport, downloadXlsx, itemsFileName } from '@/lib/excel-export';
+import { buildGrillaPrecios, grillaFileName } from '@/lib/export-grilla';
 import { downloadCotizacionPdf } from '@/lib/pdf-cotizacion';
 
 interface PliegoDetailPanelProps {
@@ -49,7 +50,7 @@ interface PliegoDetailPanelProps {
   onUpdateItemQuote: (
     nroProceso: string,
     idUnicoItem: string,
-    patch: { costoUnitarioPropio: number; margenPct: number }
+    patch: { costoUnitarioPropio: number; margenPct: number; marcaProveedorOferta?: string }
   ) => Promise<void>;
   /** Guarda los renglones propios de costo repartidos entre los ítems del pliego. */
   onSaveLineas: (nroProceso: string, lineas: CostLine[]) => Promise<void>;
@@ -218,9 +219,27 @@ export function PliegoDetailPanel({
     if (quedan.length !== lineas.length) void persistirLineas(quedan);
   }
 
+  function cambiarMarcaOferta(idOferta: string, marca: string) {
+    const next = ofertas.map((o) => (o.idOferta === idOferta ? { ...o, marca } : o));
+    void persistirOfertas(next);
+  }
+
   function cambiarMargenOferta(idOferta: string, margenPct: number) {
     const next = ofertas.map((o) => (o.idOferta === idOferta ? { ...o, margenPct } : o));
     void persistirOfertas(next);
+  }
+
+  const grilla = buildGrillaPrecios({
+    ...tender,
+    lineasCosto: lineas,
+    items: tender.items.map((it) => ({
+      ...it,
+      ofertasAlternativas: ofertas.filter((o) => o.idUnicoItem === it.idUnicoItem),
+    })),
+  });
+
+  function descargarGrilla() {
+    downloadXlsx(grillaFileName(tender), { name: 'Grilla', columns: grilla.headers.map((h) => ({ header: h, width: 18 })), rows: grilla.rows });
   }
 
   function generarPdf() {
@@ -1081,6 +1100,7 @@ export function PliegoDetailPanel({
                       onAgregarOferta={() => agregarOferta(it)}
                       onBorrarOferta={(idOferta) => borrarOferta(it, idOferta)}
                       onMargenOferta={cambiarMargenOferta}
+                      onMarcaOferta={cambiarMarcaOferta}
                       onCambiar={cambiarLinea}
                       onEditar={editarLinea}
                       onBorrar={borrarLinea}
@@ -1089,6 +1109,14 @@ export function PliegoDetailPanel({
                         onUpdateItemQuote(tender.nroProceso, it.idUnicoItem, {
                           costoUnitarioPropio: it.costoUnitarioPropio,
                           margenPct,
+                          marcaProveedorOferta: it.marcaProveedorOferta,
+                        })
+                      }
+                      onMarca={(marca) =>
+                        onUpdateItemQuote(tender.nroProceso, it.idUnicoItem, {
+                          costoUnitarioPropio: it.costoUnitarioPropio,
+                          margenPct: it.margenPct,
+                          marcaProveedorOferta: marca,
                         })
                       }
                     />
@@ -1154,6 +1182,71 @@ export function PliegoDetailPanel({
                   PDF generado: una hoja por ítem, con horas y materiales.
                 </p>
               ) : null}
+            </div>
+
+            {/* GRILLA DE PRECIOS EN EL ORDEN DEL PORTAL */}
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                  <FileSpreadsheet className="w-4 h-4 text-[#217346]" />
+                  <span>Grilla de precios para el portal</span>
+                  <span className="font-normal text-slate-500 dark:text-slate-400">
+                    ({grilla.rows.length} renglones)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={descargarGrilla}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#217346] hover:bg-[#185c37] text-white font-semibold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Descargar grilla (Excel)</span>
+                </button>
+              </div>
+              <p className="text-slate-500 dark:text-slate-400">
+                Mismo orden que la grilla de COMPR.AR: renglón por renglón. Primero el precio
+                básico, después cada alternativa con su marca.
+              </p>
+              <div className="max-h-[340px] overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-[11px] border-collapse">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-900">
+                    <tr>
+                      {grilla.headers.map((h) => (
+                        <th
+                          key={h}
+                          className="px-2 py-1.5 text-left font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap border-b border-slate-200 dark:border-slate-800"
+                        >
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {grilla.rows.map((fila) => (
+                      <tr
+                        key={fila[0]}
+                        className="odd:bg-white even:bg-slate-50/60 dark:odd:bg-slate-950/40 dark:even:bg-slate-900/40"
+                      >
+                        {fila.map((celda, idx) => (
+                          <td
+                            key={`${fila[0]}-${idx}`}
+                            className={`px-2 py-1 border-b border-slate-100 dark:border-slate-800/60 ${
+                              idx === 1
+                                ? 'max-w-[280px] truncate'
+                                : idx === 0
+                                  ? 'font-mono font-bold'
+                                  : 'font-mono text-right whitespace-nowrap'
+                            }`}
+                            title={idx === 1 ? celda : undefined}
+                          >
+                            {celda}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         ) : null}
@@ -1437,11 +1530,13 @@ function ItemEstructuraCard({
   onAgregarOferta,
   onBorrarOferta,
   onMargenOferta,
+  onMarcaOferta,
   onCambiar,
   onEditar,
   onBorrar,
   onAgregar,
   onMargen,
+  onMarca,
 }: {
   item: TenderItem;
   lineas: CostLine[];
@@ -1451,11 +1546,13 @@ function ItemEstructuraCard({
   onAgregarOferta: () => void;
   onBorrarOferta: (idOferta: string) => void;
   onMargenOferta: (idOferta: string, margenPct: number) => void;
+  onMarcaOferta: (idOferta: string, marca: string) => void;
   onCambiar: (idLinea: string, patch: Partial<CostLine>) => void;
   onEditar: (idLinea: string, patch: Partial<CostLine>) => void;
   onBorrar: (idLinea: string) => void;
   onAgregar: (idOferta: string) => void;
   onMargen: (margenPct: number) => Promise<void>;
+  onMarca: (marca: string) => Promise<void>;
 }) {
   const ofertaSel = ofertas.some((o) => o.idOferta === ofertaActiva) ? ofertaActiva : '';
   const ofertaObj = ofertas.find((o) => o.idOferta === ofertaSel);
@@ -1470,6 +1567,22 @@ function ItemEstructuraCard({
     setMargen(String(margenItem));
   }
   const [guardandoMargen, setGuardandoMargen] = useState(false);
+
+  const marcaItem = esAlternativa ? ofertaObj?.marca ?? '' : item.marcaProveedorOferta ?? '';
+  const [marca, setMarca] = useState(marcaItem);
+  const [prevMarca, setPrevMarca] = useState(`${ofertaSel}:${marcaItem}`);
+  const claveMarca = `${ofertaSel}:${marcaItem}`;
+  if (prevMarca !== claveMarca) {
+    setPrevMarca(claveMarca);
+    setMarca(marcaItem);
+  }
+
+  async function commitMarca() {
+    const limpia = marca.trim();
+    if (limpia === (marcaItem || '')) return;
+    if (esAlternativa) onMarcaOferta(ofertaSel, limpia);
+    else await onMarca(limpia);
+  }
 
   const cantidadItem = item.cantidad > 0 ? item.cantidad : 1;
   const lineasOferta = lineas.filter((l) => (l.idOferta || '') === ofertaSel);
@@ -1721,6 +1834,17 @@ function ItemEstructuraCard({
             </span>
             <span className="font-mono font-bold">{formatARS(t.costoTotal)}</span>
           </div>
+          <label className="block">
+            <span className="text-slate-500 dark:text-slate-400 block">Marca</span>
+            <input
+              type="text"
+              value={marca}
+              placeholder="Ej: Sherwin"
+              onChange={(e) => setMarca(e.target.value)}
+              onBlur={commitMarca}
+              className="w-24 px-1.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+            />
+          </label>
           <label className="block">
             <span className="text-slate-500 dark:text-slate-400 block">Margen (%)</span>
             <input
