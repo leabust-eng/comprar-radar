@@ -24,6 +24,7 @@ import {
 import type {
   CostLine,
   EstadoInterno,
+  OfertaAlternativa,
   TenderItem,
   TenderProcess,
   TipoLineaCosto,
@@ -52,6 +53,8 @@ interface PliegoDetailPanelProps {
   ) => Promise<void>;
   /** Guarda los renglones propios de costo repartidos entre los ítems del pliego. */
   onSaveLineas: (nroProceso: string, lineas: CostLine[]) => Promise<void>;
+  /** Guarda las ofertas alternativas de los renglones del proceso. */
+  onSaveOfertas: (nroProceso: string, ofertas: OfertaAlternativa[]) => Promise<void>;
 }
 
 const PIPELINE_OPTIONS: Exclude<EstadoInterno, ''>[] = [
@@ -82,6 +85,7 @@ export function PliegoDetailPanel({
   onUpdateProceso,
   onUpdateItemQuote,
   onSaveLineas,
+  onSaveOfertas,
 }: PliegoDetailPanelProps) {
   const [subTab, setSubTab] = useState<
     'variables' | 'renglones' | 'requisitos' | 'cotizacion'
@@ -102,6 +106,12 @@ export function PliegoDetailPanel({
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfListo, setPdfListo] = useState(false);
 
+  // Ofertas alternativas por renglón (Cotizacion_Ofertas) y cuál se está viendo
+  const [ofertas, setOfertas] = useState<OfertaAlternativa[]>(
+    () => tender.items.flatMap((it) => it.ofertasAlternativas ?? [])
+  );
+  const [ofertaActiva, setOfertaActiva] = useState<Record<string, string>>({});
+
   // Sincronizar borradores locales cuando cambia el proceso seleccionado
   const [prevId, setPrevId] = useState(tender.nroProceso);
   if (prevId !== tender.nroProceso) {
@@ -110,6 +120,8 @@ export function PliegoDetailPanel({
     setNotasDraft(tender.notasEquipo);
     setItemFilter('');
     setLineas(tender.lineasCosto ?? []);
+    setOfertas(tender.items.flatMap((it) => it.ofertasAlternativas ?? []));
+    setOfertaActiva({});
     setLineasMsg(null);
     setPdfError(null);
     setPdfListo(false);
@@ -121,6 +133,7 @@ export function PliegoDetailPanel({
   const itemsConLineas = tender.items.filter((it) =>
     lineas.some((l) => l.idUnicoItem === it.idUnicoItem)
   );
+  const etiquetaPorOferta = new Map(ofertas.map((o) => [o.idOferta, o.etiqueta]));
   const totalSinAsignar = lineasSinAsignar.reduce(
     (acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0),
     0
@@ -139,7 +152,7 @@ export function PliegoDetailPanel({
     }
   }
 
-  function agregarLinea(idUnicoItem = '') {
+  function agregarLinea(idUnicoItem = '', idOferta = '') {
     const nueva: CostLine = {
       idLinea: `${tender.nroProceso}-L${Date.now().toString(36)}${Math.random()
         .toString(36)
@@ -151,6 +164,7 @@ export function PliegoDetailPanel({
       cantidad: 1,
       costoUnitario: 0,
       idUnicoItem,
+      idOferta,
     };
     setLineas((prev) => [...prev, nueva]);
   }
@@ -175,6 +189,40 @@ export function PliegoDetailPanel({
     void persistirLineas(next);
   }
 
+  async function persistirOfertas(next: OfertaAlternativa[]) {
+    setOfertas(next);
+    try {
+      await onSaveOfertas(tender.nroProceso, next);
+    } catch {
+      setLineasMsg('No pudimos guardar las ofertas alternativas.');
+    }
+  }
+
+  function agregarOferta(item: TenderItem) {
+    const delItem = ofertas.filter((o) => o.idUnicoItem === item.idUnicoItem);
+    const idOferta = `A${delItem.length + 1}-${Date.now().toString(36).slice(-4)}`;
+    const nueva: OfertaAlternativa = {
+      idOferta,
+      idUnicoItem: item.idUnicoItem,
+      etiqueta: `Alternativa ${delItem.length + 1}`,
+      margenPct: item.margenPct,
+    };
+    setOfertaActiva((prev) => ({ ...prev, [item.idUnicoItem]: idOferta }));
+    void persistirOfertas([...ofertas, nueva]);
+  }
+
+  function borrarOferta(item: TenderItem, idOferta: string) {
+    setOfertaActiva((prev) => ({ ...prev, [item.idUnicoItem]: '' }));
+    void persistirOfertas(ofertas.filter((o) => o.idOferta !== idOferta));
+    const quedan = lineas.filter((l) => l.idOferta !== idOferta);
+    if (quedan.length !== lineas.length) void persistirLineas(quedan);
+  }
+
+  function cambiarMargenOferta(idOferta: string, margenPct: number) {
+    const next = ofertas.map((o) => (o.idOferta === idOferta ? { ...o, margenPct } : o));
+    void persistirOfertas(next);
+  }
+
   function generarPdf() {
     setPdfError(null);
     if (itemsConLineas.length === 0) {
@@ -182,7 +230,14 @@ export function PliegoDetailPanel({
       return;
     }
     try {
-      downloadCotizacionPdf({ ...tender, lineasCosto: lineas });
+      downloadCotizacionPdf({
+        ...tender,
+        lineasCosto: lineas,
+        items: tender.items.map((it) => ({
+          ...it,
+          ofertasAlternativas: ofertas.filter((o) => o.idUnicoItem === it.idUnicoItem),
+        })),
+      });
       setPdfListo(true);
       setTimeout(() => setPdfListo(false), 4000);
     } catch {
@@ -977,6 +1032,11 @@ export function PliegoDetailPanel({
                       key={l.idLinea}
                       linea={l}
                       items={tender.items}
+                      etiquetaOferta={
+                        l.idOferta
+                          ? etiquetaPorOferta.get(l.idOferta) || 'Alternativa'
+                          : 'Básica'
+                      }
                       onCambiar={cambiarLinea}
                       onEditar={editarLinea}
                       onBorrar={borrarLinea}
@@ -1013,10 +1073,18 @@ export function PliegoDetailPanel({
                       key={it.idUnicoItem}
                       item={it}
                       lineas={lineas.filter((l) => l.idUnicoItem === it.idUnicoItem)}
+                      ofertas={ofertas.filter((o) => o.idUnicoItem === it.idUnicoItem)}
+                      ofertaActiva={ofertaActiva[it.idUnicoItem] ?? ''}
+                      onCambiarOfertaActiva={(idOferta) =>
+                        setOfertaActiva((prev) => ({ ...prev, [it.idUnicoItem]: idOferta }))
+                      }
+                      onAgregarOferta={() => agregarOferta(it)}
+                      onBorrarOferta={(idOferta) => borrarOferta(it, idOferta)}
+                      onMargenOferta={cambiarMargenOferta}
                       onCambiar={cambiarLinea}
                       onEditar={editarLinea}
                       onBorrar={borrarLinea}
-                      onAgregar={() => agregarLinea(it.idUnicoItem)}
+                      onAgregar={(idOferta) => agregarLinea(it.idUnicoItem, idOferta)}
                       onMargen={(margenPct) =>
                         onUpdateItemQuote(tender.nroProceso, it.idUnicoItem, {
                           costoUnitarioPropio: it.costoUnitarioPropio,
@@ -1246,12 +1314,14 @@ function ItemQuoteCard({
 function LineaCostoRow({
   linea,
   items,
+  etiquetaOferta,
   onCambiar,
   onEditar,
   onBorrar,
 }: {
   linea: CostLine;
   items: TenderItem[];
+  etiquetaOferta: string;
   onCambiar: (idLinea: string, patch: Partial<CostLine>) => void;
   onEditar: (idLinea: string, patch: Partial<CostLine>) => void;
   onBorrar: (idLinea: string) => void;
@@ -1265,7 +1335,17 @@ function LineaCostoRow({
 
   return (
     <div className="grid grid-cols-12 gap-1.5 items-center bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-1.5 py-1">
-      <div className="col-span-12 sm:col-span-4">
+      <div className="col-span-12 sm:col-span-4 flex items-center gap-1">
+        <span
+          className={`shrink-0 px-1 py-0.5 rounded text-[10px] font-bold ${
+            linea.idOferta
+              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+              : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+          }`}
+          title={linea.idOferta ? 'Oferta alternativa de este renglón' : 'Oferta básica'}
+        >
+          {linea.idOferta ? etiquetaOferta : 'B'}
+        </span>
         <input
           type="text"
           value={descripcion}
@@ -1347,10 +1427,16 @@ function LineaCostoRow({
   );
 }
 
-/** Un ítem del pliego como estructura: adentro van los renglones propios. */
+/** Un ítem del pliego como estructura: adentro van los renglones propios, por oferta. */
 function ItemEstructuraCard({
   item,
   lineas,
+  ofertas,
+  ofertaActiva,
+  onCambiarOfertaActiva,
+  onAgregarOferta,
+  onBorrarOferta,
+  onMargenOferta,
   onCambiar,
   onEditar,
   onBorrar,
@@ -1359,38 +1445,83 @@ function ItemEstructuraCard({
 }: {
   item: TenderItem;
   lineas: CostLine[];
+  ofertas: OfertaAlternativa[];
+  ofertaActiva: string;
+  onCambiarOfertaActiva: (idOferta: string) => void;
+  onAgregarOferta: () => void;
+  onBorrarOferta: (idOferta: string) => void;
+  onMargenOferta: (idOferta: string, margenPct: number) => void;
   onCambiar: (idLinea: string, patch: Partial<CostLine>) => void;
   onEditar: (idLinea: string, patch: Partial<CostLine>) => void;
   onBorrar: (idLinea: string) => void;
-  onAgregar: () => void;
+  onAgregar: (idOferta: string) => void;
   onMargen: (margenPct: number) => Promise<void>;
 }) {
-  const [margen, setMargen] = useState(String(item.margenPct));
+  const ofertaSel = ofertas.some((o) => o.idOferta === ofertaActiva) ? ofertaActiva : '';
+  const ofertaObj = ofertas.find((o) => o.idOferta === ofertaSel);
+  const esAlternativa = ofertaSel !== '';
+  const margenItem = esAlternativa ? ofertaObj?.margenPct ?? 0 : item.margenPct;
+
+  const [margen, setMargen] = useState(String(margenItem));
+  const [prevMargen, setPrevMargen] = useState(`${ofertaSel}:${margenItem}`);
+  const claveMargen = `${ofertaSel}:${margenItem}`;
+  if (prevMargen !== claveMargen) {
+    setPrevMargen(claveMargen);
+    setMargen(String(margenItem));
+  }
   const [guardandoMargen, setGuardandoMargen] = useState(false);
 
-  const costoManoObra = lineas
-    .filter((l) => l.tipo === 'Mano de obra')
-    .reduce((acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0), 0);
-  const costoMateriales = lineas
-    .filter((l) => l.tipo === 'Material')
-    .reduce((acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0), 0);
-  const costoOtros = lineas
-    .filter((l) => l.tipo === 'Otro')
-    .reduce((acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0), 0);
-  const costoTotal = costoManoObra + costoMateriales + costoOtros;
-  const costoUnitario = item.cantidad > 0 ? costoTotal / item.cantidad : 0;
+  const cantidadItem = item.cantidad > 0 ? item.cantidad : 1;
+  const lineasOferta = lineas.filter((l) => (l.idOferta || '') === ofertaSel);
+
+  function totalesDe(ls: CostLine[]) {
+    const manoObra = ls
+      .filter((l) => l.tipo === 'Mano de obra')
+      .reduce((acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0), 0);
+    const materiales = ls
+      .filter((l) => l.tipo === 'Material')
+      .reduce((acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0), 0);
+    const otros = ls
+      .filter((l) => l.tipo === 'Otro')
+      .reduce((acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0), 0);
+    const horas = ls
+      .filter((l) => l.tipo === 'Mano de obra' && /^(hs?|h|horas?)$/i.test(l.unidad))
+      .reduce((acc, l) => acc + (Number(l.cantidad) || 0), 0);
+    return { manoObra, materiales, otros, horas, costoTotal: manoObra + materiales + otros };
+  }
+
+  const t = totalesDe(lineasOferta);
+  const costoUnitario = t.costoTotal / cantidadItem;
   const margenNum = Number(margen) || 0;
   const precioUnitario = costoUnitario * (1 + margenNum / 100);
   const subtotalOferta = precioUnitario * item.cantidad;
-  const horas = lineas
-    .filter((l) => l.tipo === 'Mano de obra' && /^(hs?|h|horas?)$/i.test(l.unidad))
-    .reduce((acc, l) => acc + (Number(l.cantidad) || 0), 0);
+
+  // Resumen de todas las ofertas del renglón: la básica siempre a la vista.
+  const resumen = [
+    {
+      idOferta: '',
+      etiqueta: 'Básica',
+      precio: (() => {
+        const tb = totalesDe(lineas.filter((l) => (l.idOferta || '') === ''));
+        return (tb.costoTotal / cantidadItem) * (1 + (Number(item.margenPct) || 0) / 100);
+      })(),
+    },
+    ...ofertas.map((o) => {
+      const ta = totalesDe(lineas.filter((l) => l.idOferta === o.idOferta));
+      return {
+        idOferta: o.idOferta,
+        etiqueta: o.etiqueta || 'Alternativa',
+        precio: (ta.costoTotal / cantidadItem) * (1 + (Number(o.margenPct) || 0) / 100),
+      };
+    }),
+  ];
 
   async function commitMargen() {
-    if (margenNum === item.margenPct) return;
+    if (margenNum === margenItem) return;
     setGuardandoMargen(true);
     try {
-      await onMargen(margenNum);
+      if (esAlternativa) onMargenOferta(ofertaSel, margenNum);
+      else await onMargen(margenNum);
     } finally {
       setGuardandoMargen(false);
     }
@@ -1421,11 +1552,64 @@ function ItemEstructuraCard({
         </div>
       </div>
 
-      {lineas.length === 0 ? (
-        <p className="text-rose-600 dark:text-rose-400">Sin renglones: este ítem no se cobra.</p>
+      {/* QUÉ OFERTA SE ESTÁ MIRANDO: LA BÁSICA ES LA PRIMERA Y SIEMPRE SE VE */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-slate-500 dark:text-slate-400">Oferta:</span>
+        {resumen.map((r) => {
+          const activa = r.idOferta === ofertaSel;
+          return (
+            <span key={r.idOferta || 'basica'} className="inline-flex items-center">
+              <button
+                type="button"
+                onClick={() => onCambiarOfertaActiva(r.idOferta)}
+                className={`px-2 py-0.5 rounded-l-md border text-[11px] font-semibold cursor-pointer ${
+                  activa
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+                title={
+                  r.idOferta === ''
+                    ? 'Oferta básica del renglón'
+                    : 'Oferta alternativa: nunca reemplaza a la básica'
+                }
+              >
+                {r.etiqueta} · {formatARS(r.precio)}
+              </button>
+              {r.idOferta !== '' ? (
+                <button
+                  type="button"
+                  onClick={() => onBorrarOferta(r.idOferta)}
+                  title="Quitar esta oferta alternativa y sus renglones"
+                  className={`px-1 py-0.5 rounded-r-md border border-l-0 cursor-pointer ${
+                    activa
+                      ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-rose-600'
+                      : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-400 hover:text-rose-600'
+                  }`}
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              ) : null}
+            </span>
+          );
+        })}
+        <button
+          type="button"
+          onClick={onAgregarOferta}
+          className="px-2 py-0.5 rounded-md border border-dashed border-slate-300 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-900 cursor-pointer"
+        >
+          + Alternativa
+        </button>
+      </div>
+
+      {lineasOferta.length === 0 ? (
+        <p className={esAlternativa ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'}>
+          {esAlternativa
+            ? 'Esta alternativa todavía no tiene renglones.'
+            : 'Sin renglones: este ítem no se cobra.'}
+        </p>
       ) : (
         <div className="space-y-1">
-          {lineas.map((l) => {
+          {lineasOferta.map((l) => {
             const subtotal = (Number(l.cantidad) || 0) * (Number(l.costoUnitario) || 0);
             return (
               <div
@@ -1483,28 +1667,32 @@ function ItemEstructuraCard({
       <div className="flex flex-wrap items-end justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-800">
         <button
           type="button"
-          onClick={onAgregar}
+          onClick={() => onAgregar(ofertaSel)}
           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-900 font-medium cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Agregar renglón a este ítem</span>
+          <span>
+            Agregar renglón {esAlternativa ? `a ${ofertaObj?.etiqueta || 'la alternativa'}` : 'a este ítem'}
+          </span>
         </button>
 
         <div className="flex flex-wrap items-end gap-3">
           <div className="text-right">
             <span className="text-slate-500 dark:text-slate-400 block">Mano de obra</span>
             <span className="font-mono">
-              {horas > 0 ? `${horas.toLocaleString('es-AR')} hs · ` : ''}
-              {formatARS(costoManoObra)}
+              {t.horas > 0 ? `${t.horas.toLocaleString('es-AR')} hs · ` : ''}
+              {formatARS(t.manoObra)}
             </span>
           </div>
           <div className="text-right">
             <span className="text-slate-500 dark:text-slate-400 block">Materiales</span>
-            <span className="font-mono">{formatARS(costoMateriales + costoOtros)}</span>
+            <span className="font-mono">{formatARS(t.materiales + t.otros)}</span>
           </div>
           <div className="text-right">
-            <span className="text-slate-500 dark:text-slate-400 block">Costo del ítem</span>
-            <span className="font-mono font-bold">{formatARS(costoTotal)}</span>
+            <span className="text-slate-500 dark:text-slate-400 block">
+              Costo {esAlternativa ? 'de la alternativa' : 'del ítem'}
+            </span>
+            <span className="font-mono font-bold">{formatARS(t.costoTotal)}</span>
           </div>
           <label className="block">
             <span className="text-slate-500 dark:text-slate-400 block">Margen (%)</span>

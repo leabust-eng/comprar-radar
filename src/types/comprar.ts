@@ -44,6 +44,8 @@ export interface TenderItem {
   costoUnitarioPropio: number;
   margenPct: number;
   marcaProveedorOferta?: string;
+  /** Ofertas alternativas del renglón (pestaña Cotizacion_Ofertas). */
+  ofertasAlternativas: OfertaAlternativa[];
 }
 
 /**
@@ -65,6 +67,19 @@ export interface CostLine {
   costoUnitario: number;
   /** idUnicoItem del ítem del pliego al que está asignado. '' = sin asignar. */
   idUnicoItem: string;
+  /** '' = oferta básica. Si no, el idOferta de una alternativa del ítem. */
+  idOferta: string;
+}
+
+/**
+ * Oferta alternativa de un renglón del pliego, como las de COMPR.AR.
+ * La básica no vive acá: es la del renglón (costo unitario propio + margen).
+ */
+export interface OfertaAlternativa {
+  idOferta: string;
+  idUnicoItem: string;
+  etiqueta: string;
+  margenPct: number;
 }
 
 export interface TenderCircularOrDoc {

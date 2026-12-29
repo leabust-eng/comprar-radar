@@ -13,6 +13,7 @@ import { esProvinciaNoa, normalizarProvincia, parseFlagSiNo } from '@/lib/provin
 import type {
   CostLine,
   DashboardDataset,
+  OfertaAlternativa,
   EstadoInterno,
   SeleccionExport,
   TenderCircularOrDoc,
@@ -59,7 +60,25 @@ const LINEAS_HEADERS = [
   'costo_unitario',
   'id_unico_item',
   'actualizado_at',
+  'id_oferta',
 ];
+
+/** Pestaña con las ofertas alternativas de cada renglón del pliego. */
+const OFERTAS_TAB_DEFAULT = 'Cotizacion_Ofertas';
+const OFERTAS_HEADERS = [
+  'nro_proceso',
+  'id_unico_item',
+  'id_oferta',
+  'etiqueta',
+  'margen_pct',
+  'actualizado_at',
+];
+
+const memoryOfertasOverlay = new Map<string, OfertaAlternativa[]>();
+
+function ofertasTabName(): string {
+  return process.env.SHEET_TAB_OFERTAS || OFERTAS_TAB_DEFAULT;
+}
 
 // Overlay en memoria de los renglones de costo (modo lectura pública / demo)
 const memoryLineasOverlay = new Map<string, CostLine[]>();
@@ -302,7 +321,8 @@ function mapRawToProcesses(
   gestionMap: Map<string, { estadoInterno: EstadoInterno; responsable: string; notasEquipo: string }>,
   quoteMap: Map<string, { costoUnitarioPropio: number; margenPct: number; marcaProveedorOferta?: string }>,
   circularesMap: Map<string, TenderCircularOrDoc[]>,
-  lineasMap: Map<string, CostLine[]> = new Map()
+  lineasMap: Map<string, CostLine[]> = new Map(),
+  ofertasMap: Map<string, OfertaAlternativa[]> = new Map()
 ): TenderProcess[] {
   // Agrupar ítems por N° proceso en O(N)
   const itemsByProcess = new Map<string, RawSheetItemRow[]>();
@@ -355,6 +375,7 @@ function mapRawToProcesses(
         costoUnitarioPropio: savedQuote?.costoUnitarioPropio ?? it.costoUnitarioPropio ?? 0,
         margenPct: savedQuote?.margenPct ?? it.margenPct ?? 22,
         marcaProveedorOferta: savedQuote?.marcaProveedorOferta,
+        ofertasAlternativas: ofertasMap.get(idUnicoItem) ?? [],
       };
     });
 
@@ -626,6 +647,24 @@ function parseLineaRowsFromObjects(objs: Record<string, string>[]): CostLine[] {
       cantidad: parseLocalizedNumber(pickField(r, ['cantidad'], '0')),
       costoUnitario: parseLocalizedNumber(pickField(r, ['costounitario'], '0')),
       idUnicoItem: pickField(r, ['idunicoitem', 'iditem', 'renglonasignado']),
+      idOferta: pickField(r, ['idoferta', 'oferta'], ''),
+    });
+  }
+  return out;
+}
+
+/** Ofertas alternativas tal como vienen de la pestaña Cotizacion_Ofertas. */
+function parseOfertasFromObjects(objs: Record<string, string>[]): OfertaAlternativa[] {
+  const out: OfertaAlternativa[] = [];
+  for (const r of objs) {
+    const idUnicoItem = pickField(r, ['idunicoitem', 'iditem', 'renglon']);
+    const idOferta = pickField(r, ['idoferta', 'oferta']);
+    if (!idUnicoItem || !idOferta) continue;
+    out.push({
+      idOferta,
+      idUnicoItem,
+      etiqueta: pickField(r, ['etiqueta', 'nombre'], `Alternativa ${idOferta}`),
+      margenPct: parseLocalizedNumber(pickField(r, ['margenpct', 'margen'], '22')),
     });
   }
   return out;
@@ -665,6 +704,7 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
   const tabGestion = process.env.SHEET_TAB_GESTION || 'Gestion_Interna';
   const tabCotizaciones = process.env.SHEET_TAB_COTIZACIONES || 'Cotizacion_Items';
   const tabLineas = lineasTabName();
+  const tabOfertas = ofertasTabName();
 
   const warnings: string[] = [];
 
@@ -687,6 +727,7 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
         gestMatrix,
         cotMatrix,
         lineasMatrix,
+        ofertasMatrix,
         seleccionExport,
       ] = await Promise.all([
           fetchTabViaRestApi(sheetId, tabLicitaciones, token),
@@ -695,6 +736,7 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
           fetchTabViaRestApi(sheetId, tabGestion, token),
           fetchTabViaRestApi(sheetId, tabCotizaciones, token),
           fetchTabViaRestApi(sheetId, tabLineas, token),
+          fetchTabViaRestApi(sheetId, tabOfertas, token),
           readSeleccionTab(sheetId, token),
         ]);
 
@@ -757,7 +799,25 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
         if (!lineasMap.has(proceso)) lineasMap.set(proceso, lineas);
       }
 
-      const tenders = mapRawToProcesses(rawProcs, rawItems, gestionMap, quoteMap, circMap, lineasMap);
+      const ofertasMap = new Map<string, OfertaAlternativa[]>();
+      for (const oferta of parseOfertasFromObjects(matrixToObjects(ofertasMatrix))) {
+        const list = ofertasMap.get(oferta.idUnicoItem) ?? [];
+        list.push(oferta);
+        ofertasMap.set(oferta.idUnicoItem, list);
+      }
+      for (const [idItem, ofertas] of memoryOfertasOverlay) {
+        if (!ofertasMap.has(idItem)) ofertasMap.set(idItem, ofertas);
+      }
+
+      const tenders = mapRawToProcesses(
+        rawProcs,
+        rawItems,
+        gestionMap,
+        quoteMap,
+        circMap,
+        lineasMap,
+        ofertasMap
+      );
       metric('sheets.sync', 1, { mode: 'service_account', outcome: 'success' });
       metric('sheets.sync.duration_ms', performance.now() - startedAt, { mode: 'service_account' });
       metric('sheets.tenders_count', tenders.length);
@@ -786,13 +846,16 @@ async function loadDatasetUncached(): Promise<DashboardDataset> {
     const rawItems = parseItemRowsFromObjects(matrixToObjects(itemsMatrix));
     const lineasMap = new Map<string, CostLine[]>();
     for (const [proceso, lineas] of memoryLineasOverlay) lineasMap.set(proceso, lineas);
+    const ofertasMapCsv = new Map<string, OfertaAlternativa[]>();
+    for (const [idItem, ofertas] of memoryOfertasOverlay) ofertasMapCsv.set(idItem, ofertas);
     const tenders = mapRawToProcesses(
       rawProcs,
       rawItems,
       new Map(),
       new Map(),
       new Map(),
-      lineasMap
+      lineasMap,
+      ofertasMapCsv
     );
 
     metric('sheets.sync', 1, { mode: 'public_csv', outcome: 'success' });
@@ -1182,6 +1245,7 @@ export async function saveCotizacionLineas(
       cantidad: Number(l.cantidad) || 0,
       costoUnitario: Number(l.costoUnitario) || 0,
       idUnicoItem: String(l.idUnicoItem || '').trim(),
+      idOferta: String(l.idOferta || '').trim(),
     }));
 
   memoryLineasOverlay.set(proceso, limpias);
@@ -1202,7 +1266,7 @@ export async function saveCotizacionLineas(
   await ensureSheetTab(sheetId, tab, token);
 
   const existing = await fetchTabViaRestApi(sheetId, tab, token);
-  const filas: string[][] = [];
+  const filas: (string | number)[][] = [];
   const ahoraIso = new Date().toISOString();
 
   for (let i = 1; i < existing.length; i++) {
@@ -1221,6 +1285,7 @@ export async function saveCotizacionLineas(
       String(row[6] ?? ''),
       String(row[7] ?? ''),
       String(row[8] ?? ''),
+      String(row[9] ?? ''),
     ]);
   }
 
@@ -1235,6 +1300,7 @@ export async function saveCotizacionLineas(
       String(l.costoUnitario),
       l.idUnicoItem,
       ahoraIso,
+      l.idOferta,
     ]);
   }
 
@@ -1244,7 +1310,7 @@ export async function saveCotizacionLineas(
   // viejas tienen que desaparecer de la planilla, no quedar abajo.
   const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     sheetId
-  )}/values/${encodeURIComponent(`${tab}!A2:I`)}:clear`;
+  )}/values/${encodeURIComponent(`${tab}!A2:J`)}:clear`;
   const clearRes = await fetch(clearUrl, {
     method: 'POST',
     headers: {
@@ -1260,7 +1326,7 @@ export async function saveCotizacionLineas(
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     sheetId
   )}/values/${encodeURIComponent(
-    `${tab}!A1:I${Math.max(values.length, 1)}`
+    `${tab}!A1:J${Math.max(values.length, 1)}`
   )}?valueInputOption=USER_ENTERED`;
   const res = await fetch(url, {
     method: 'PUT',
@@ -1272,6 +1338,114 @@ export async function saveCotizacionLineas(
   });
   if (!res.ok) {
     throw new Error(`No se pudo guardar los renglones en ${tab} (${res.status})`);
+  }
+
+  return { persistedToSheet: true };
+}
+
+/**
+ * Guarda las ofertas alternativas de los renglones de un proceso
+ * en la pestaña Cotizacion_Ofertas. La oferta básica no va acá: es la del renglón.
+ */
+export async function saveOfertasAlternativas(
+  nroProceso: string,
+  ofertas: OfertaAlternativa[]
+): Promise<{ persistedToSheet: boolean }> {
+  const proceso = String(nroProceso || '').trim();
+  if (!proceso) throw new Error('Falta nroProceso');
+
+  const limpias: OfertaAlternativa[] = ofertas
+    .filter((o) => String(o.idUnicoItem || '').trim() && String(o.idOferta || '').trim())
+    .map((o) => ({
+      idOferta: String(o.idOferta).trim(),
+      idUnicoItem: String(o.idUnicoItem).trim(),
+      etiqueta: String(o.etiqueta || '').trim() || `Alternativa ${o.idOferta}`,
+      margenPct: Number(o.margenPct) || 0,
+    }));
+
+  // Overlay: se reemplazan las de este proceso
+  const idsDelProceso = new Set<string>([
+    ...limpias.map((o) => o.idUnicoItem),
+    ...Array.from(memoryOfertasOverlay.keys()).filter((k) => k.startsWith(proceso)),
+  ]);
+  for (const idItem of idsDelProceso) memoryOfertasOverlay.delete(idItem);
+  for (const oferta of limpias) {
+    const list = memoryOfertasOverlay.get(oferta.idUnicoItem) ?? [];
+    list.push(oferta);
+    memoryOfertasOverlay.set(oferta.idUnicoItem, list);
+  }
+
+  const sheetId = (process.env.GOOGLE_SHEETS_ID || DEFAULT_SHEET_ID).trim();
+  const saEmail = (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
+  const saKey = (process.env.GOOGLE_PRIVATE_KEY || '').trim();
+
+  if (!sheetId || !saEmail || !saKey) {
+    return { persistedToSheet: false };
+  }
+
+  const token = await getServiceAccountAccessToken(saEmail, saKey, [
+    'https://www.googleapis.com/auth/spreadsheets',
+  ]);
+
+  const tab = ofertasTabName();
+  await ensureSheetTab(sheetId, tab, token);
+
+  const existing = await fetchTabViaRestApi(sheetId, tab, token);
+  const filas: (string | number)[][] = [];
+  const ahoraIso = new Date().toISOString();
+
+  for (let i = 1; i < existing.length; i++) {
+    const row = existing[i] ?? [];
+    const proc = String(row[0] ?? '').trim();
+    const idItem = String(row[1] ?? '').trim();
+    if (!proc || !idItem) continue;
+    if (proc === proceso) continue; // se reemplaza por lo que manda el panel
+    filas.push([
+      proc,
+      idItem,
+      String(row[2] ?? ''),
+      String(row[3] ?? ''),
+      String(row[4] ?? ''),
+      String(row[5] ?? ''),
+    ]);
+  }
+
+  for (const o of limpias) {
+    filas.push([proceso, o.idUnicoItem, o.idOferta, o.etiqueta, o.margenPct, ahoraIso]);
+  }
+
+  const values = [OFERTAS_HEADERS, ...filas];
+
+  const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    sheetId
+  )}/values/${encodeURIComponent(`${tab}!A2:F`)}:clear`;
+  const clearRes = await fetch(clearUrl, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({}),
+  });
+  if (!clearRes.ok) {
+    throw new Error(`No se pudo limpiar ${tab} antes de guardar (${clearRes.status})`);
+  }
+
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    sheetId
+  )}/values/${encodeURIComponent(
+    `${tab}!A1:F${Math.max(values.length, 1)}`
+  )}?valueInputOption=USER_ENTERED`;
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ values }),
+  });
+  if (!res.ok) {
+    throw new Error(`No se pudo guardar las ofertas en ${tab} (${res.status})`);
   }
 
   return { persistedToSheet: true };

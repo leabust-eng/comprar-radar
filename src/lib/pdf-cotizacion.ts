@@ -130,14 +130,14 @@ function centavos(valor: number): number {
  * El margen va adentro de cada precio y no se imprime.
  * La suma de los importes da exacto el precio unitario de oferta.
  */
-function repartirItem(lineas: CostLine[], item: TenderItem): {
+function repartirItem(lineas: CostLine[], item: TenderItem, margenPct: number): {
   lineas: LineaResuelta[];
   precioUnitario: number;
   totalItem: number;
   horasUnitarias: number;
 } {
   const cantidadItem = Number(item.cantidad) > 0 ? Number(item.cantidad) : 1;
-  const factor = 1 + (Number(item.margenPct) || 0) / 100;
+  const factor = 1 + (Number(margenPct) || 0) / 100;
 
   const resueltas = lineas.map((l) => {
     const cant = Number(l.cantidad) || 0;
@@ -300,10 +300,28 @@ function construirPaginas(tender: TenderProcess): Op[][] {
   const paginas: Op[][] = [];
 
   for (const item of items) {
-    const lineasItem = lineas.filter((l) => l.idUnicoItem === item.idUnicoItem);
+    // La oferta básica primero y siempre; después cada alternativa, numerada.
+    const ofertasDelItem = [
+      { idOferta: '', rotulo: 'Oferta básica', margenPct: Number(item.margenPct) || 0 },
+      ...(item.ofertasAlternativas ?? []).map((o, idx) => ({
+        idOferta: o.idOferta,
+        rotulo: `Oferta alternativa N° ${idx + 1}${o.etiqueta ? ` (${limpiar(o.etiqueta)})` : ''}`,
+        margenPct: Number(o.margenPct) || 0,
+      })),
+    ].filter((of) =>
+      lineas.some(
+        (l) => l.idUnicoItem === item.idUnicoItem && (l.idOferta || '') === of.idOferta
+      )
+    );
+
+    for (const oferta of ofertasDelItem) {
+    const lineasItem = lineas.filter(
+      (l) => l.idUnicoItem === item.idUnicoItem && (l.idOferta || '') === oferta.idOferta
+    );
     const { lineas: resueltas, precioUnitario, totalItem, horasUnitarias } = repartirItem(
       lineasItem,
-      item
+      item,
+      oferta.margenPct
     );
     const cantidadItem = Number(item.cantidad) > 0 ? Number(item.cantidad) : 1;
 
@@ -317,8 +335,8 @@ function construirPaginas(tender: TenderProcess): Op[][] {
     while (primera || indice < resueltas.length) {
       primera = false;
       const titulo = continuacion
-        ? `Ítem N° ${item.nroItem} (continuación)`
-        : `Ítem N° ${item.nroItem}`;
+        ? `Ítem N° ${item.nroItem} · ${oferta.rotulo} (continuación)`
+        : `Ítem N° ${item.nroItem} · ${oferta.rotulo}`;
       ops.push({ kind: 'text', x: MARGIN, y, size: 11, bold: true, text: limpiar(titulo) });
       y -= 14;
       if (!continuacion) {
@@ -370,6 +388,7 @@ function construirPaginas(tender: TenderProcess): Op[][] {
         y = dibujarEncabezado(tender, ops);
         continuacion = true;
       }
+    }
     }
   }
 
