@@ -143,7 +143,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
   async function handleUpdateItemQuote(
     nroProceso: string,
     idUnicoItem: string,
-    patch: { costoUnitarioPropio: number; margenPct: number }
+    patch: { costoUnitarioPropio: number; margenPct: number; marcaProveedorOferta?: string }
   ) {
     setDataset((prev) => ({
       ...prev,

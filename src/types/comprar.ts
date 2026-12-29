@@ -80,6 +80,8 @@ export interface OfertaAlternativa {
   idUnicoItem: string;
   etiqueta: string;
   margenPct: number;
+  /** Marca o proveedor de la oferta alternativa, si se cargó. */
+  marca?: string;
 }
 
 export interface TenderCircularOrDoc {
