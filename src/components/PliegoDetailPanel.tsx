@@ -1600,7 +1600,14 @@ export function PliegoDetailPanel({
                           </button>
                         </div>
                         <div className="max-h-[300px] overflow-auto">
-                          <table className="w-full text-[11px] border-collapse">
+                          <table className="w-full text-[11px] border-collapse table-fixed">
+                            <colgroup>
+                              <col className="w-[132px]" />
+                              <col />
+                              <col className="w-[62px]" />
+                              <col className="w-[92px]" />
+                              <col className="w-[112px]" />
+                            </colgroup>
                             <thead className="sticky top-0 bg-slate-50 dark:bg-slate-950">
                               <tr>
                                 <th className="px-2 py-1.5 text-left font-bold border-b border-slate-200 dark:border-slate-800">Código</th>
@@ -1622,8 +1629,8 @@ export function PliegoDetailPanel({
                                         : 'bg-rose-50/60 dark:bg-rose-950/30'
                                   }
                                 >
-                                  <td className="px-2 py-1 font-mono whitespace-nowrap border-b border-slate-100 dark:border-slate-800/60">{f.codigo}</td>
-                                  <td className="px-2 py-1 border-b border-slate-100 dark:border-slate-800/60 max-w-[320px] truncate" title={f.detalle}>{f.detalle}</td>
+                                  <td className="px-2 py-1 font-mono truncate border-b border-slate-100 dark:border-slate-800/60" title={f.codigo}>{f.codigo}</td>
+                                  <td className="px-2 py-1 border-b border-slate-100 dark:border-slate-800/60 truncate" title={f.detalle}>{f.detalle}</td>
                                   <td className="px-2 py-1 text-right font-mono whitespace-nowrap border-b border-slate-100 dark:border-slate-800/60">{f.cantidad}</td>
                                   <td className="px-2 py-1 text-right font-mono whitespace-nowrap border-b border-slate-100 dark:border-slate-800/60">
                                     {f.costoUnitario === null ? '—' : formatARS(f.costoUnitario)}
