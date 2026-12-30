@@ -24,7 +24,17 @@ export function buildListaProveedor(
   const base = soloEstos && soloEstos.length > 0 ? soloEstos : tender.items;
   const items = [...base].sort((a, b) => a.nroItem - b.nroItem);
   return {
-    headers: ['Código', 'Código SIBYS', 'Código de gasto', 'Detalle', 'Cantidad', 'Unidad'],
+    // Las dos últimas columnas van vacías a propósito: las completa el proveedor.
+    headers: [
+      'Código',
+      'Código SIBYS',
+      'Código de gasto',
+      'Detalle',
+      'Cantidad',
+      'Unidad',
+      'Precio unitario',
+      'Plazo de entrega',
+    ],
     rows: items.map((it) => [
       it.idUnicoItem,
       it.codigoSibys || '',
@@ -32,6 +42,8 @@ export function buildListaProveedor(
       it.descripcion,
       String(it.cantidad),
       it.unidadMedida,
+      '',
+      '',
     ]),
   };
 }
