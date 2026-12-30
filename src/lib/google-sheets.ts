@@ -1117,6 +1117,106 @@ export async function saveCotizacionItem(payload: {
 
 
 /**
+ * Guarda de una sola vez el costo y el margen de muchos renglones del mismo proceso.
+ * Lee la pestaña una vez y manda un solo batchUpdate con las filas que ya existen;
+ * las que faltan van en un append. Sirve para el margen general del proceso.
+ */
+export async function saveCotizacionItems(
+  payloads: {
+    idUnicoItem: string;
+    costoUnitarioPropio: number;
+    margenPct: number;
+    marcaProveedorOferta?: string;
+  }[]
+): Promise<{ persistedToSheet: boolean; updated: number; appended: number }> {
+  for (const p of payloads) {
+    memoryQuoteOverlay.set(p.idUnicoItem, {
+      costoUnitarioPropio: p.costoUnitarioPropio,
+      margenPct: p.margenPct,
+      marcaProveedorOferta: p.marcaProveedorOferta,
+    });
+  }
+
+  const sheetId = (process.env.GOOGLE_SHEETS_ID || DEFAULT_SHEET_ID).trim();
+  const saEmail = (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
+  const saKey = (process.env.GOOGLE_PRIVATE_KEY || '').trim();
+  const tabCotizaciones = process.env.SHEET_TAB_COTIZACIONES || 'Cotizacion_Items';
+
+  if (!sheetId || !saEmail || !saKey) {
+    return { persistedToSheet: false, updated: 0, appended: 0 };
+  }
+
+  const token = await getServiceAccountAccessToken(saEmail, saKey, [
+    'https://www.googleapis.com/auth/spreadsheets',
+  ]);
+
+  const existing = await fetchTabViaRestApi(sheetId, tabCotizaciones, token);
+  const rowByItem = new Map<string, number>();
+  existing.forEach((row, idx) => {
+    const key = String(row[0] || '').trim();
+    if (idx > 0 && key && !rowByItem.has(key)) rowByItem.set(key, idx + 1);
+  });
+
+  const stamp = new Date().toISOString();
+  const updates: { range: string; values: (string | number)[][] }[] = [];
+  const appends: (string | number)[][] = [];
+
+  for (const p of payloads) {
+    const rowValues: (string | number)[] = [
+      p.idUnicoItem,
+      p.costoUnitarioPropio,
+      p.margenPct,
+      Math.round(p.costoUnitarioPropio * (1 + p.margenPct / 100)),
+      p.marcaProveedorOferta || '',
+      stamp,
+    ];
+    const sheetRowNumber = rowByItem.get(p.idUnicoItem);
+    if (sheetRowNumber) {
+      updates.push({
+        range: `${tabCotizaciones}!A${sheetRowNumber}:F${sheetRowNumber}`,
+        values: [rowValues],
+      });
+    } else {
+      appends.push(rowValues);
+    }
+  }
+
+  if (updates.length > 0) {
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        sheetId
+      )}/values:batchUpdate`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: updates }),
+      }
+    );
+    if (!res.ok) throw new Error(`Error actualizando ${tabCotizaciones} (${res.status})`);
+  }
+
+  if (appends.length > 0) {
+    const appendUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      sheetId
+    )}/values/${encodeURIComponent(`${tabCotizaciones}!A:F`)}:append?valueInputOption=USER_ENTERED`;
+    const res = await fetch(appendUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ values: appends }),
+    });
+    if (!res.ok) throw new Error(`Error agregando en ${tabCotizaciones} (${res.status})`);
+  }
+
+  return { persistedToSheet: true, updated: updates.length, appended: appends.length };
+}
+
+/**
  * Crea la pestaña si todavía no existe. Si ya está, Google devuelve 400 y seguimos.
  */
 async function ensureSheetTab(
