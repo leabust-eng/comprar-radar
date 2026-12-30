@@ -17,8 +17,12 @@ export interface ListaProveedor {
   rows: string[][];
 }
 
-export function buildListaProveedor(tender: TenderProcess): ListaProveedor {
-  const items = [...tender.items].sort((a, b) => a.nroItem - b.nroItem);
+export function buildListaProveedor(
+  tender: TenderProcess,
+  soloEstos?: TenderProcess['items']
+): ListaProveedor {
+  const base = soloEstos && soloEstos.length > 0 ? soloEstos : tender.items;
+  const items = [...base].sort((a, b) => a.nroItem - b.nroItem);
   return {
     headers: ['Código', 'Detalle', 'Cantidad', 'Unidad'],
     rows: items.map((it) => [
