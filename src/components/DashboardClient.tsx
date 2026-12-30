@@ -573,9 +573,6 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
               <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white">
                 COMPR.AR Radar · Inteligencia de Licitaciones
               </h1>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                Vercel + Google Sheets + IA Agéntica
-              </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Seguimiento integral de compras públicas de materiales, obras y servicios en{' '}
