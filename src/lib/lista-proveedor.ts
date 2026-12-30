@@ -49,12 +49,22 @@ export interface PrecioProveedor {
   fila: number;
 }
 
+export interface FilaArchivo {
+  codigo: string;
+  detalle: string;
+  cantidad: string;
+  precio: number | null;
+  fila: number;
+}
+
 export interface LecturaLista {
   ok: boolean;
   error?: string;
   precios: PrecioProveedor[];
   /** Códigos que vinieron en el archivo pero sin un precio legible. */
   sinPrecio: string[];
+  /** Todas las filas con código, para la tabla de revisión. */
+  filas: FilaArchivo[];
 }
 
 function normalizar(valor: string): string {
@@ -109,7 +119,7 @@ export function parsePrecio(texto: string): number | null {
  * encabezados puede estar en cualquier lado de las primeras 15 filas.
  */
 export function leerPreciosProveedor(rows: string[][]): LecturaLista {
-  const vacio: LecturaLista = { ok: false, precios: [], sinPrecio: [] };
+  const vacio: LecturaLista = { ok: false, precios: [], sinPrecio: [], filas: [] };
   if (!rows || rows.length === 0) {
     return { ...vacio, error: 'El archivo está vacío.' };
   }
@@ -138,14 +148,26 @@ export function leerPreciosProveedor(rows: string[][]): LecturaLista {
     };
   }
 
+  const encabezado = rows[headerRow] ?? [];
+  const detalleCol = encabezado.findIndex((c) => /detalle|descrip|especific|producto|articulo/.test(normalizar(c)));
+  const cantidadCol = encabezado.findIndex((c) => /cantidad|cant\.?$/.test(normalizar(c)));
+
   const precios: PrecioProveedor[] = [];
   const sinPrecio: string[] = [];
+  const filas: FilaArchivo[] = [];
 
   for (let r = headerRow + 1; r < rows.length; r++) {
     const fila = rows[r] ?? [];
     const codigo = (fila[codeCol] ?? '').toString().trim();
     if (!codigo) continue;
     const precio = parsePrecio(fila[priceCol] ?? '');
+    filas.push({
+      codigo,
+      detalle: detalleCol >= 0 ? String(fila[detalleCol] ?? '').trim() : '',
+      cantidad: cantidadCol >= 0 ? String(fila[cantidadCol] ?? '').trim() : '',
+      precio,
+      fila: r + 1,
+    });
     if (precio === null) {
       sinPrecio.push(codigo);
       continue;
@@ -157,7 +179,7 @@ export function leerPreciosProveedor(rows: string[][]): LecturaLista {
     return { ...vacio, error: 'El archivo no tiene renglones con código y precio.' };
   }
 
-  return { ok: true, precios, sinPrecio };
+  return { ok: true, precios, sinPrecio, filas };
 }
 
 /* ------------------------------------------------------------------ */
@@ -233,4 +255,48 @@ export function aplicarPreciosProveedor(
   }
 
   return { lineas, aplicados, noEncontrados, conOtrosRenglones };
+}
+
+/* ------------------------------------------------------------------ */
+/* Tabla de revisión de lo que entró                                   */
+/* ------------------------------------------------------------------ */
+
+export type EstadoRevision = 'con-precio' | 'sin-precio' | 'ajeno';
+
+export interface FilaRevision {
+  codigo: string;
+  detalle: string;
+  cantidad: string;
+  costoUnitario: number | null;
+  estado: EstadoRevision;
+}
+
+/** Clasifica cada fila del archivo: con precio, sin precio o código de otro proceso. */
+export function revisarImportacion(
+  tender: TenderProcess,
+  filas: FilaArchivo[]
+): FilaRevision[] {
+  const porId = new Map(tender.items.map((it) => [normalizar(it.idUnicoItem), it]));
+  const porRenglon = new Map(tender.items.map((it) => [`r${it.nroItem}`, it]));
+
+  return filas.map((f) => {
+    const clave = normalizar(f.codigo);
+    let item = porId.get(clave);
+    if (!item) {
+      const sufijo = clave.match(/-r(\d+)$/)?.[1];
+      if (sufijo) item = porRenglon.get(`r${sufijo}`);
+    }
+    const estado: EstadoRevision = !item
+      ? 'ajeno'
+      : f.precio === null
+        ? 'sin-precio'
+        : 'con-precio';
+    return {
+      codigo: f.codigo,
+      detalle: item ? item.descripcion : f.detalle || '(no está en este proceso)',
+      cantidad: item ? String(item.cantidad) : f.cantidad,
+      costoUnitario: item ? f.precio : null,
+      estado,
+    };
+  });
 }
