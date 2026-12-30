@@ -131,6 +131,8 @@ export function PliegoDetailPanel({
   // Circuito con el proveedor: lista sin precios de salida, precios de vuelta
   const [importandoPrecios, setImportandoPrecios] = useState(false);
   const [importMsg, setImportMsg] = useState<string | null>(null);
+  /** Ítems marcados para la lista del proveedor (uno por ítem, no por renglón de costo). */
+  const [marcadosProveedor, setMarcadosProveedor] = useState<Set<string>>(new Set());
 
   // Ofertas alternativas por renglón (Cotizacion_Ofertas) y cuál se está viendo
   const [ofertas, setOfertas] = useState<OfertaAlternativa[]>(
@@ -154,6 +156,7 @@ export function PliegoDetailPanel({
     setMargenGeneral('');
     setMargenGeneralMsg(null);
     setImportMsg(null);
+    setMarcadosProveedor(new Set());
   }
 
   const lineasSinAsignar = lineas.filter(
@@ -272,12 +275,27 @@ export function PliegoDetailPanel({
 
   /** Lista para mandarle al proveedor: código, detalle y cantidad, sin precios. */
   function descargarListaProveedor() {
-    const lista = buildListaProveedor(tender);
+    const lista = buildListaProveedor(tender, itemsParaListaProveedor);
     downloadXlsx(listaProveedorFileName(tender), {
       name: 'Lista proveedor',
       columns: lista.headers.map((h, i) => ({ header: h, width: i === 1 ? 60 : 20 })),
       rows: lista.rows,
     });
+  }
+
+  function alternarMarcadoProveedor(idUnicoItem: string, marcado: boolean) {
+    setMarcadosProveedor((prev) => {
+      const next = new Set(prev);
+      if (marcado) next.add(idUnicoItem);
+      else next.delete(idUnicoItem);
+      return next;
+    });
+  }
+
+  function marcarTodosProveedor(marcado: boolean) {
+    setMarcadosProveedor(
+      marcado ? new Set(tender.items.map((it) => it.idUnicoItem)) : new Set<string>()
+    );
   }
 
   /** Lee el archivo que vuelve del proveedor y carga el costo en cada renglón. */
@@ -372,6 +390,13 @@ export function PliegoDetailPanel({
   const marcadosDeEsteProceso = tender.items.filter((it) => itemsMarcados.has(it.idUnicoItem));
   const todosLosVisiblesMarcados =
     filteredItems.length > 0 && filteredItems.every((it) => itemsMarcados.has(it.idUnicoItem));
+
+  // Lista del proveedor: un renglón por ítem del pliego. Si no hay nada marcado, va todo.
+  const itemsParaListaProveedor = marcadosProveedor.size
+    ? tender.items.filter((it) => marcadosProveedor.has(it.idUnicoItem))
+    : tender.items;
+  const todosMarcadosProveedor =
+    tender.items.length > 0 && tender.items.every((it) => marcadosProveedor.has(it.idUnicoItem));
 
   function marcarTodosLosVisibles() {
     const ids = filteredItems.map((it) => it.idUnicoItem);
@@ -1287,6 +1312,10 @@ export function PliegoDetailPanel({
                           marcaProveedorOferta: marca,
                         })
                       }
+                      marcadoProveedor={marcadosProveedor.has(it.idUnicoItem)}
+                      onToggleMarcadoProveedor={(marcado) =>
+                        alternarMarcadoProveedor(it.idUnicoItem, marcado)
+                      }
                     />
                   ))}
                 </div>
@@ -1364,13 +1393,30 @@ export function PliegoDetailPanel({
                 carga como costo del renglón, no como precio de venta.
               </p>
               <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={todosMarcadosProveedor}
+                    onChange={(e) => marcarTodosProveedor(e.target.checked)}
+                    className="accent-amber-600 cursor-pointer"
+                  />
+                  <span>{todosMarcadosProveedor ? 'Desmarcar todos' : 'Marcar todos'}</span>
+                </label>
+                {marcadosProveedor.size > 0 ? (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white font-bold tabular-nums">
+                    {marcadosProveedor.size} marcado{marcadosProveedor.size === 1 ? '' : 's'}
+                  </span>
+                ) : null}
                 <button
                   type="button"
                   onClick={descargarListaProveedor}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Lista para proveedor (Excel)</span>
+                  <span>
+                    Lista para proveedor (Excel)
+                    {marcadosProveedor.size > 0 ? ` · ${marcadosProveedor.size}` : ' · todos'}
+                  </span>
                 </button>
 
                 <label
@@ -1750,6 +1796,8 @@ function ItemEstructuraCard({
   onAgregar,
   onMargen,
   onMarca,
+  marcadoProveedor,
+  onToggleMarcadoProveedor,
 }: {
   item: TenderItem;
   lineas: CostLine[];
@@ -1766,6 +1814,8 @@ function ItemEstructuraCard({
   onAgregar: (idOferta: string) => void;
   onMargen: (margenPct: number) => Promise<void>;
   onMarca: (marca: string) => Promise<void>;
+  marcadoProveedor: boolean;
+  onToggleMarcadoProveedor: (marcado: boolean) => void;
 }) {
   const ofertaSel = ofertas.some((o) => o.idOferta === ofertaActiva) ? ofertaActiva : '';
   const ofertaObj = ofertas.find((o) => o.idOferta === ofertaSel);
@@ -1863,6 +1913,14 @@ function ItemEstructuraCard({
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex items-start gap-2 min-w-0">
+          <input
+            type="checkbox"
+            checked={marcadoProveedor}
+            onChange={(e) => onToggleMarcadoProveedor(e.target.checked)}
+            title="Marcar este ítem para la lista del proveedor"
+            aria-label={`Marcar el ítem ${item.nroItem} para la lista del proveedor`}
+            className="mt-0.5 accent-amber-600 cursor-pointer shrink-0"
+          />
           <span className="px-2 py-0.5 rounded bg-slate-900 text-white dark:bg-slate-200 dark:text-slate-900 font-mono font-bold shrink-0">
             Ítem #{item.nroItem}
           </span>
