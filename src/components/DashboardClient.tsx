@@ -170,6 +170,51 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
     }
   }
 
+  /** Margen general: un solo margen para todos los renglones que todavía no tienen margen. */
+  async function handleApplyMargenGeneral(
+    nroProceso: string,
+    items: { idUnicoItem: string; costoUnitarioPropio: number; marcaProveedorOferta?: string }[],
+    margenPct: number
+  ) {
+    const ids = new Set(items.map((it) => it.idUnicoItem));
+    setDataset((prev) => ({
+      ...prev,
+      tenders: prev.tenders.map((t) =>
+        t.nroProceso !== nroProceso
+          ? t
+          : {
+              ...t,
+              items: t.items.map((it) =>
+                ids.has(it.idUnicoItem) ? { ...it, margenPct } : it
+              ),
+            }
+      ),
+    }));
+
+    const res = await fetch('/api/gestion', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'items',
+        items: items.map((it) => ({ ...it, margenPct })),
+      }),
+    });
+    const json = (await res.json()) as {
+      ok: boolean;
+      persistedToSheet?: boolean;
+      error?: string;
+    };
+    if (!json.ok) {
+      showToast(`No se pudo guardar el margen general: ${json.error || 'error desconocido'}`);
+      throw new Error(json.error || 'No se pudo guardar el margen general');
+    }
+    showToast(
+      json.persistedToSheet
+        ? `Margen ${margenPct}% aplicado a ${items.length} renglones (Cotizacion_Items)`
+        : `Margen ${margenPct}% aplicado a ${items.length} renglones en esta sesión`
+    );
+  }
+
   async function handleSaveLineas(nroProceso: string, lineas: CostLine[]) {
     setDataset((prev) => ({
       ...prev,
@@ -1018,6 +1063,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
                   onMarcarItems={marcarItems}
                   onUpdateProceso={handleUpdateProceso}
                   onUpdateItemQuote={handleUpdateItemQuote}
+                  onAplicarMargenGeneral={handleApplyMargenGeneral}
                   onSaveLineas={handleSaveLineas}
                   onSaveOfertas={handleSaveOfertas}
                 />

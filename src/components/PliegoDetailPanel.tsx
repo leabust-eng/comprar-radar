@@ -14,6 +14,7 @@ import {
   FileText,
   Layers,
   MapPin,
+  Percent,
   Plus,
   Save,
   ShieldCheck,
@@ -54,6 +55,12 @@ interface PliegoDetailPanelProps {
   ) => Promise<void>;
   /** Guarda los renglones propios de costo repartidos entre los ítems del pliego. */
   onSaveLineas: (nroProceso: string, lineas: CostLine[]) => Promise<void>;
+  /** Aplica el mismo margen a los renglones del proceso que todavía no tienen margen. */
+  onAplicarMargenGeneral: (
+    nroProceso: string,
+    items: { idUnicoItem: string; costoUnitarioPropio: number; marcaProveedorOferta?: string }[],
+    margenPct: number
+  ) => Promise<void>;
   /** Guarda las ofertas alternativas de los renglones del proceso. */
   onSaveOfertas: (nroProceso: string, ofertas: OfertaAlternativa[]) => Promise<void>;
 }
@@ -85,6 +92,7 @@ export function PliegoDetailPanel({
   onMarcarItems,
   onUpdateProceso,
   onUpdateItemQuote,
+  onAplicarMargenGeneral,
   onSaveLineas,
   onSaveOfertas,
 }: PliegoDetailPanelProps) {
@@ -107,6 +115,11 @@ export function PliegoDetailPanel({
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfListo, setPdfListo] = useState(false);
 
+  // Margen general del proceso (pestaña 4): se aplica a los renglones sin margen
+  const [margenGeneral, setMargenGeneral] = useState('');
+  const [aplicandoMargenGeneral, setAplicandoMargenGeneral] = useState(false);
+  const [margenGeneralMsg, setMargenGeneralMsg] = useState<string | null>(null);
+
   // Ofertas alternativas por renglón (Cotizacion_Ofertas) y cuál se está viendo
   const [ofertas, setOfertas] = useState<OfertaAlternativa[]>(
     () => tender.items.flatMap((it) => it.ofertasAlternativas ?? [])
@@ -126,6 +139,8 @@ export function PliegoDetailPanel({
     setLineasMsg(null);
     setPdfError(null);
     setPdfListo(false);
+    setMargenGeneral('');
+    setMargenGeneralMsg(null);
   }
 
   const lineasSinAsignar = lineas.filter(
@@ -366,6 +381,43 @@ export function PliegoDetailPanel({
       setExportError('No pudimos generar el Excel. Probá de nuevo en un minuto.');
     } finally {
       setExportandoExcel(false);
+    }
+  }
+
+  /** Margen general: un solo margen para los renglones que todavía no tienen margen. */
+  async function aplicarMargenGeneral() {
+    const valor = Number(String(margenGeneral).replace(',', '.'));
+    if (!Number.isFinite(valor) || valor <= 0) {
+      setMargenGeneralMsg('Poné un margen mayor a 0.');
+      return;
+    }
+    const sinMargen = tender.items.filter((it) => (Number(it.margenPct) || 0) === 0);
+    if (sinMargen.length === 0) {
+      setMargenGeneralMsg('Todos los renglones ya tienen margen cargado: no toqué ninguno.');
+      return;
+    }
+    setAplicandoMargenGeneral(true);
+    setMargenGeneralMsg(null);
+    try {
+      await onAplicarMargenGeneral(
+        tender.nroProceso,
+        sinMargen.map((it) => ({
+          idUnicoItem: it.idUnicoItem,
+          costoUnitarioPropio: Number(it.costoUnitarioPropio) || 0,
+          marcaProveedorOferta: it.marcaProveedorOferta,
+        })),
+        valor
+      );
+      const quedaron = tender.items.length - sinMargen.length;
+      setMargenGeneralMsg(
+        `Margen ${valor}% aplicado a ${sinMargen.length} ${
+          sinMargen.length === 1 ? 'renglón' : 'renglones'
+        }.` + (quedaron > 0 ? ` ${quedaron} ya tenían margen y quedaron igual.` : '')
+      );
+    } catch {
+      setMargenGeneralMsg('No pudimos guardar el margen general. Probá de nuevo.');
+    } finally {
+      setAplicandoMargenGeneral(false);
     }
   }
 
@@ -948,6 +1000,46 @@ export function PliegoDetailPanel({
 
         {subTab === 'cotizacion' ? (
           <div className="space-y-3 text-xs">
+            {/* MARGEN GENERAL DE TODO EL PROCESO */}
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                  <Percent className="w-4 h-4 text-indigo-600" />
+                  <span>Margen general del proceso</span>
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={margenGeneral}
+                  onChange={(e) => setMargenGeneral(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void aplicarMargenGeneral();
+                  }}
+                  placeholder="Ej: 25"
+                  aria-label="Margen general del proceso"
+                  className="w-20 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                />
+                <span className="text-slate-500 dark:text-slate-400">%</span>
+                <button
+                  type="button"
+                  onClick={aplicarMargenGeneral}
+                  disabled={aplicandoMargenGeneral}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  <Percent className="w-3.5 h-3.5" />
+                  <span>
+                    {aplicandoMargenGeneral ? 'Aplicando...' : 'Aplicar a todos los renglones'}
+                  </span>
+                </button>
+              </div>
+              <p className="text-slate-500 dark:text-slate-400">
+                Aplica el mismo margen a los renglones que todavía no tienen margen. Los que ya
+                ajustaste a mano quedan como están.
+              </p>
+              {margenGeneralMsg ? (
+                <p className="text-emerald-700 dark:text-emerald-400">{margenGeneralMsg}</p>
+              ) : null}
+            </div>
             {/* AVISO ROJO: RENGLONES QUE NO ESTÁN EN NINGÚN ÍTEM */}
             {lineasSinAsignar.length > 0 ? (
               <div className="p-3.5 rounded-xl border border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 space-y-2">
