@@ -215,6 +215,49 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
     );
   }
 
+  /** Borra toda la carga de cotización de un proceso (margen incluido, compartido por las dos pestañas). */
+  async function handleBorrarTodo(nroProceso: string, ids: string[]) {
+    const res = await fetch('/api/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nroProceso, ids }),
+    });
+    const json = (await res.json()) as {
+      ok: boolean;
+      persistedToSheet?: boolean;
+      error?: string;
+    };
+    if (!json.ok) {
+      showToast(`No se pudo borrar la carga: ${json.error || 'error desconocido'}`);
+      throw new Error(json.error || 'No se pudo borrar la carga');
+    }
+
+    setDataset((prev) => ({
+      ...prev,
+      tenders: prev.tenders.map((t) =>
+        t.nroProceso !== nroProceso
+          ? t
+          : {
+              ...t,
+              lineasCosto: [],
+              items: t.items.map((it) => ({
+                ...it,
+                costoUnitarioPropio: 0,
+                margenPct: 0,
+                marcaProveedorOferta: '',
+                ofertasAlternativas: [],
+              })),
+            }
+      ),
+    }));
+
+    showToast(
+      json.persistedToSheet
+        ? `Carga borrada en la planilla (${nroProceso})`
+        : `Carga borrada en esta sesión (${nroProceso})`
+    );
+  }
+
   async function handleSaveLineas(nroProceso: string, lineas: CostLine[]) {
     setDataset((prev) => ({
       ...prev,
@@ -1064,6 +1107,7 @@ export function DashboardClient({ initialDataset }: DashboardClientProps) {
                   onUpdateProceso={handleUpdateProceso}
                   onUpdateItemQuote={handleUpdateItemQuote}
                   onAplicarMargenGeneral={handleApplyMargenGeneral}
+                  onBorrarTodo={handleBorrarTodo}
                   onSaveLineas={handleSaveLineas}
                   onSaveOfertas={handleSaveOfertas}
                 />

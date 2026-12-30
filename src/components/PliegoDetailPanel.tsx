@@ -71,6 +71,8 @@ interface PliegoDetailPanelProps {
   ) => Promise<void>;
   /** Guarda las ofertas alternativas de los renglones del proceso. */
   onSaveOfertas: (nroProceso: string, ofertas: OfertaAlternativa[]) => Promise<void>;
+  /** Borra toda la carga del proceso: costos, renglones, ofertas y márgenes. */
+  onBorrarTodo: (nroProceso: string, ids: string[]) => Promise<void>;
 }
 
 const PIPELINE_OPTIONS: Exclude<EstadoInterno, ''>[] = [
@@ -103,6 +105,7 @@ export function PliegoDetailPanel({
   onAplicarMargenGeneral,
   onSaveLineas,
   onSaveOfertas,
+  onBorrarTodo,
 }: PliegoDetailPanelProps) {
   const [subTab, setSubTab] = useState<
     'variables' | 'renglones' | 'requisitos' | 'cotizacion'
@@ -134,6 +137,10 @@ export function PliegoDetailPanel({
   /** Ítems marcados para la lista del proveedor (uno por ítem, no por renglón de costo). */
   const [marcadosProveedor, setMarcadosProveedor] = useState<Set<string>>(new Set());
 
+  // Borrar toda la carga del proceso
+  const [borrando, setBorrando] = useState(false);
+  const [borradoMsg, setBorradoMsg] = useState<string | null>(null);
+
   // Ofertas alternativas por renglón (Cotizacion_Ofertas) y cuál se está viendo
   const [ofertas, setOfertas] = useState<OfertaAlternativa[]>(
     () => tender.items.flatMap((it) => it.ofertasAlternativas ?? [])
@@ -157,6 +164,7 @@ export function PliegoDetailPanel({
     setMargenGeneralMsg(null);
     setImportMsg(null);
     setMarcadosProveedor(new Set());
+    setBorradoMsg(null);
   }
 
   const lineasSinAsignar = lineas.filter(
@@ -519,6 +527,50 @@ export function PliegoDetailPanel({
       setMargenGeneralMsg('No pudimos guardar el margen general. Probá de nuevo.');
     } finally {
       setAplicandoMargenGeneral(false);
+    }
+  }
+
+  /** Borra toda la carga de cotización del proceso, con conteo y confirmación previa. */
+  async function borrarTodaLaCarga() {
+    const itemsConCarga = tender.items.filter(
+      (it) =>
+        (Number(it.costoUnitarioPropio) || 0) !== 0 ||
+        (Number(it.margenPct) || 0) !== 0 ||
+        String(it.marcaProveedorOferta || '').trim() !== ''
+    ).length;
+    const totalOfertas = ofertas.length;
+
+    const detalle = [
+      `${itemsConCarga} ${itemsConCarga === 1 ? 'ítem' : 'ítems'} con costo, margen o marca`,
+      `${lineas.length} ${lineas.length === 1 ? 'renglón de costo' : 'renglones de costo'}`,
+      `${totalOfertas} ${totalOfertas === 1 ? 'oferta alternativa' : 'ofertas alternativas'}`,
+    ].join('\n· ');
+
+    const aviso =
+      `Se va a borrar toda la carga de este proceso:\n· ${detalle}\n\n` +
+      'El margen es el mismo en las dos pestañas (2 y 4), así que también se borra en la otra.\n' +
+      'El proceso no se toca: queda abierto y vacío, listo para cargar de nuevo.\n\n¿Borrar?';
+
+    if (typeof window !== 'undefined' && !window.confirm(aviso)) return;
+
+    setBorrando(true);
+    setBorradoMsg(null);
+    try {
+      await onBorrarTodo(
+        tender.nroProceso,
+        tender.items.map((it) => it.idUnicoItem)
+      );
+      setLineas([]);
+      setOfertas([]);
+      setOfertaActiva({});
+      setImportMsg(null);
+      setMargenGeneralMsg(null);
+      setMarcadosProveedor(new Set());
+      setBorradoMsg('Listo: la carga del proceso quedó vacía. El proceso sigue abierto.');
+    } catch {
+      setBorradoMsg('No pudimos borrar la carga. Probá de nuevo.');
+    } finally {
+      setBorrando(false);
     }
   }
 
@@ -956,6 +1008,17 @@ export function PliegoDetailPanel({
                         : 'Descargar Excel'}
                   </span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={borrarTodaLaCarga}
+                  disabled={borrando}
+                  title="Borra toda la carga de este proceso: costos, márgenes, renglones de costo y ofertas. El proceso no se toca."
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-60"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{borrando ? 'Borrando...' : 'Borrar todo'}</span>
+                </button>
               </div>
             </div>
 
@@ -1141,6 +1204,27 @@ export function PliegoDetailPanel({
                 <p className="text-emerald-700 dark:text-emerald-400">{margenGeneralMsg}</p>
               ) : null}
             </div>
+
+            {/* BORRAR TODA LA CARGA DEL PROCESO */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={borrarTodaLaCarga}
+                disabled={borrando}
+                title="Borra toda la carga de este proceso: renglones de costo, costos importados, ofertas y márgenes. El proceso no se toca."
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{borrando ? 'Borrando...' : 'Borrar todo'}</span>
+              </button>
+              <span className="text-slate-500 dark:text-slate-400">
+                Limpia la carga de este proceso (margen incluido, que es el mismo en las dos
+                pestañas). El proceso queda abierto y vacío.
+              </span>
+            </div>
+            {borradoMsg ? (
+              <p className="text-emerald-700 dark:text-emerald-400">{borradoMsg}</p>
+            ) : null}
             {/* AVISO ROJO: RENGLONES QUE NO ESTÁN EN NINGÚN ÍTEM */}
             {lineasSinAsignar.length > 0 ? (
               <div className="p-3.5 rounded-xl border border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 space-y-2">
