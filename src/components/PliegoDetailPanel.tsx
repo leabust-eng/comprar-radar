@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   UserCheck,
 } from 'lucide-react';
 import type {
@@ -32,6 +33,13 @@ import type {
 } from '@/types/comprar';
 import { buildItemsExport, downloadXlsx, itemsFileName } from '@/lib/excel-export';
 import { buildGrillaPrecios, grillaFileName } from '@/lib/export-grilla';
+import {
+  aplicarPreciosProveedor,
+  buildListaProveedor,
+  leerPreciosProveedor,
+  listaProveedorFileName,
+} from '@/lib/lista-proveedor';
+import { readTableFile } from '@/lib/xlsx-read';
 import { downloadCotizacionPdf } from '@/lib/pdf-cotizacion';
 
 interface PliegoDetailPanelProps {
@@ -120,6 +128,10 @@ export function PliegoDetailPanel({
   const [aplicandoMargenGeneral, setAplicandoMargenGeneral] = useState(false);
   const [margenGeneralMsg, setMargenGeneralMsg] = useState<string | null>(null);
 
+  // Circuito con el proveedor: lista sin precios de salida, precios de vuelta
+  const [importandoPrecios, setImportandoPrecios] = useState(false);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+
   // Ofertas alternativas por renglón (Cotizacion_Ofertas) y cuál se está viendo
   const [ofertas, setOfertas] = useState<OfertaAlternativa[]>(
     () => tender.items.flatMap((it) => it.ofertasAlternativas ?? [])
@@ -141,6 +153,7 @@ export function PliegoDetailPanel({
     setPdfListo(false);
     setMargenGeneral('');
     setMargenGeneralMsg(null);
+    setImportMsg(null);
   }
 
   const lineasSinAsignar = lineas.filter(
@@ -255,6 +268,69 @@ export function PliegoDetailPanel({
 
   function descargarGrilla() {
     downloadXlsx(grillaFileName(tender), { name: 'Grilla', columns: grilla.headers.map((h) => ({ header: h, width: 18 })), rows: grilla.rows });
+  }
+
+  /** Lista para mandarle al proveedor: código, detalle y cantidad, sin precios. */
+  function descargarListaProveedor() {
+    const lista = buildListaProveedor(tender);
+    downloadXlsx(listaProveedorFileName(tender), {
+      name: 'Lista proveedor',
+      columns: lista.headers.map((h, i) => ({ header: h, width: i === 1 ? 60 : 20 })),
+      rows: lista.rows,
+    });
+  }
+
+  /** Lee el archivo que vuelve del proveedor y carga el costo en cada renglón. */
+  async function importarPreciosProveedor(file: File) {
+    setImportMsg(null);
+    setImportandoPrecios(true);
+    try {
+      const filas = await readTableFile(file);
+      const lectura = leerPreciosProveedor(filas);
+      if (!lectura.ok) {
+        setImportMsg(lectura.error || 'No pudimos leer el archivo.');
+        return;
+      }
+
+      const resultado = aplicarPreciosProveedor(tender, lectura.precios, lineas);
+      if (resultado.aplicados === 0) {
+        setImportMsg(
+          'Ningún código del archivo coincide con los renglones de este proceso. Revisá que sea la lista de este proceso.'
+        );
+        return;
+      }
+
+      await persistirLineas(resultado.lineas);
+
+      const partes: string[] = [
+        `${resultado.aplicados} ${
+          resultado.aplicados === 1 ? 'renglón cargado' : 'renglones cargados'
+        } con el costo del proveedor`,
+      ];
+      if (lectura.sinPrecio.length > 0) {
+        partes.push(`${lectura.sinPrecio.length} sin precio en el archivo`);
+      }
+      if (resultado.noEncontrados.length > 0) {
+        const muestra = resultado.noEncontrados.slice(0, 3).join(', ');
+        partes.push(
+          `${resultado.noEncontrados.length} con código que no está en este proceso (${muestra}${
+            resultado.noEncontrados.length > 3 ? '...' : ''
+          })`
+        );
+      }
+      if (resultado.conOtrosRenglones > 0) {
+        partes.push(
+          `${resultado.conOtrosRenglones} ya tenían otros renglones de costo y se les sumó el del proveedor`
+        );
+      }
+      setImportMsg(partes.join(' · '));
+    } catch {
+      setImportMsg(
+        'No pudimos leer el archivo. Tiene que ser el Excel de la lista del proveedor (.xlsx) o un .csv.'
+      );
+    } finally {
+      setImportandoPrecios(false);
+    }
   }
 
   function generarPdf() {
@@ -1273,6 +1349,51 @@ export function PliegoDetailPanel({
                 <p className="text-emerald-700 dark:text-emerald-400">
                   PDF generado: una hoja por ítem, con horas y materiales.
                 </p>
+              ) : null}
+            </div>
+
+            {/* CIRCUITO CON EL PROVEEDOR */}
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                <FileSpreadsheet className="w-4 h-4 text-amber-600" />
+                <span>Circuito con el proveedor</span>
+              </div>
+              <p className="text-slate-500 dark:text-slate-400">
+                Bajá la lista y mandásela al proveedor: lleva código, detalle y cantidad, sin
+                ningún precio. Cuando vuelve con el costo, importala acá. El valor que vuelve se
+                carga como costo del renglón, no como precio de venta.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={descargarListaProveedor}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Lista para proveedor (Excel)</span>
+                </button>
+
+                <label
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer ${
+                    importandoPrecios ? 'opacity-60 pointer-events-none' : ''
+                  }`}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{importandoPrecios ? 'Leyendo archivo...' : 'Importar precios del proveedor'}</span>
+                  <input
+                    type="file"
+                    accept=".xlsx,.csv"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.currentTarget.value = '';
+                      if (file) void importarPreciosProveedor(file);
+                    }}
+                  />
+                </label>
+              </div>
+              {importMsg ? (
+                <p className="text-slate-700 dark:text-slate-300">{importMsg}</p>
               ) : null}
             </div>
 
